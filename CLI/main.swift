@@ -34,7 +34,7 @@ porthop \(version): copy photos and videos off an iPhone or iPad, from Terminal.
   porthop indicators [file.stix2]    download the public spyware indicators (or add a file someone sent you)
   porthop check <backup folder>      check an iPhone backup for known spyware (exit code 1 when something matches)
   porthop check                      check a connected Android phone for known spyware and stalkerware
-      --password <password>          for an encrypted backup
+      an encrypted backup's password is asked for, or read from the first line piped in
 
   Pattern tokens: \(Pattern.tokens)
   Options: --device <id> picks a device when several are connected; --json prints machine-readable results.
@@ -91,12 +91,28 @@ if command == "indicators" {
     if json { emit(["indicators": n, "sources": sources]) } else { print("\(n) indicators from \(sources) source\(sources == 1 ? "" : "s").") }
     exit(0)
 }
+/// An encrypted backup's password: typed at a prompt that doesn't show it, or the first line piped in. On the command line
+/// it would be in the process list, where other programs can read it.
+func askPassword() -> String? {
+    if isatty(STDIN_FILENO) != 0 {
+        var buf = [CChar](repeating: 0, count: 1024)
+        guard readpassphrase("Backup password: ", &buf, buf.count, RPP_ECHO_OFF | RPP_REQUIRE_TTY) != nil else { return nil }
+        let typed = String(decoding: buf.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        return typed.isEmpty ? nil : typed
+    }
+    guard let line = readLine(), !line.isEmpty else { return nil }
+    return line
+}
 let password = option("--password")
+if password != nil { FileHandle.standardError.write(Data("Note: other programs can read a password given with --password. Leave it out and porthop asks for it.\n".utf8)) }
 if command == "check", let path = args.first {
     let set = indicators()
-    switch BackupReader.open(folder: URL(fileURLWithPath: expand(path)), password: password) {
+    let folder = URL(fileURLWithPath: expand(path))
+    var opened = BackupReader.open(folder: folder, password: password)
+    if case .needsPassword = opened, password == nil, let typed = askPassword() { opened = BackupReader.open(folder: folder, password: typed) }
+    switch opened {
     case .ready(let r): report(Spyware.scan(backup: r, with: set))
-    case .needsPassword: fail("This backup is encrypted: add --password <its password>.")
+    case .needsPassword: fail("This backup is encrypted. Run porthop in Terminal to type its password, or pipe it in: porthop check <folder> < password-file")
     case .wrongPassword: fail("That password didn't open the backup.")
     case .unreadable: fail("That folder isn't a readable backup (it should hold Manifest.db).", 3)
     }

@@ -4,7 +4,8 @@
 Homebrew's copies only run on the macOS version they were built for, so an app that bundles them
 cannot be shared with people on older macOS. This script builds the same tools from source for
 macOS 13 and later, links each one statically (no libraries to carry around), and records exactly
-which source it used so that source can be published next to the app.
+which source it used so that source can be published next to the app. Every tool is built twice, for Apple
+Silicon and for Intel, and the two halves are joined into one program (lipo), so the app runs on both kinds of Mac.
 
 Output (reused on later runs unless this script changes):
   build/tools-mac/bin          the programs copied into PortHop.app/Contents/Helpers
@@ -13,15 +14,14 @@ Output (reused on later runs unless this script changes):
 
 Needs only Xcode's command-line tools (clang, make, perl). The first run takes a few minutes.
 """
-import glob, hashlib, os, shutil, subprocess, sys, tarfile, urllib.request
+import glob, hashlib, os, platform, shutil, subprocess, sys, tarfile, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(HERE, ".tools-cache")
 OUT = os.path.join(HERE, "build", "tools-mac")
-WORK = os.path.join(OUT, "work")
-STAGE = os.path.join(OUT, "stage")
 MIN_MACOS = "13.0"
-ARCH = "arm64"
+# Apple Silicon and Intel, with the name configure scripts use for each.
+ARCHS = {"arm64": "aarch64-apple-darwin", "x86_64": "x86_64-apple-darwin"}
 
 # name: (download URL, SHA-256, licence files inside the source)
 SOURCES = {
@@ -90,7 +90,6 @@ CONFIG_H = """/* Written by build_tools.py for a macOS build with OpenSSL. */
 #endif
 """
 
-ARCH_FLAGS = ["-arch", ARCH, f"-mmacosx-version-min={MIN_MACOS}"]
 LOG = None
 
 
@@ -117,16 +116,72 @@ def fetch(name):
     return path
 
 
-def unpack(name):
+def unpack(name, work):
     path = fetch(name)
     with tarfile.open(path) as t:
         top = t.getnames()[0].split("/")[0]
-        t.extractall(WORK, filter="data")
-    return os.path.join(WORK, top)
+        t.extractall(work, filter="data")
+    return os.path.join(work, top)
 
 
 def stamp():
     return hashlib.sha256(open(__file__, "rb").read() + b"".join(open(os.path.join(HERE, "Helpers", h), "rb").read() for h in HELPERS.values())).hexdigest()
+
+
+def build_arch(arch, jobs):
+    """Builds every tool for one kind of processor into build/tools-mac/<arch>/bin."""
+    work, stage, bins = (os.path.join(OUT, arch, d) for d in ("work", "stage", "bin"))
+    os.makedirs(work)
+    os.makedirs(bins)
+    flags = ["-arch", arch, f"-mmacosx-version-min={MIN_MACOS}"]
+    env = dict(os.environ, CC="clang", CXX="clang++", MACOSX_DEPLOYMENT_TARGET=MIN_MACOS,
+               CFLAGS=" ".join(flags + ["-O2"]), CXXFLAGS=" ".join(flags + ["-O2"]), LDFLAGS=" ".join(flags),
+               PKG_CONFIG_PATH=os.path.join(stage, "lib", "pkgconfig"), PKG_CONFIG_LIBDIR=os.path.join(stage, "lib", "pkgconfig"))
+    # Built for the other kind of Mac, configure can't run its test programs, so it is told this is a cross-build
+    # (and that malloc(0) and realloc work, which it would otherwise assume they don't).
+    cross = [] if arch == platform.machine() else [f"--host={ARCHS[arch]}", "ac_cv_func_malloc_0_nonnull=yes", "ac_cv_func_realloc_0_nonnull=yes"]
+
+    print(f"  OpenSSL ({arch})")
+    src = unpack("openssl", work)
+    run(["perl", "./Configure", f"darwin64-{arch}-cc", "no-shared", "no-tests", "no-docs", f"--prefix={stage}", "--libdir=lib",
+         f"-mmacosx-version-min={MIN_MACOS}"], src, env)
+    run(["make", jobs, "build_libs"], src, env)
+    run(["make", "install_dev"], src, env)
+
+    for name, extra in [("libplist", ["--without-cython", "--without-tools"]), ("libimobiledevice-glue", []), ("libusbmuxd", [])]:
+        print(f"  {name} ({arch})")
+        src = unpack(name, work)
+        run(["./configure", f"--prefix={stage}", "--disable-shared", "--enable-static"] + cross + extra, src, env)
+        run(["make", jobs], src, env)
+        run(["make", "install"], src, env)
+
+    # libimobiledevice: compiled directly, because its configure script insists on libtatsu, which
+    # only a tool PortHop does not use (ideviceimagemounter) needs.
+    print(f"  libimobiledevice ({arch})")
+    src = unpack("libimobiledevice", work)
+    with open(os.path.join(src, "config.h"), "w") as f:
+        f.write(CONFIG_H)
+    afc = os.path.join(src, "tools", "afcclient.c")
+    text = open(afc).read()
+    if text.count(AFCCLIENT_PATCH[0]) != 1:
+        sys.exit("afcclient.c no longer looks as expected; review AFCCLIENT_PATCH before building")
+    open(afc, "w").write(text.replace(*AFCCLIENT_PATCH))
+    cc = ["clang"] + flags + ["-O2", "-w", "-DHAVE_CONFIG_H", "-I" + src, "-I" + os.path.join(src, "include"), "-I" + os.path.join(stage, "include")]
+    objs = []
+    for c in sorted(glob.glob(os.path.join(src, "src", "*.c")) + glob.glob(os.path.join(src, "common", "*.c"))):
+        o = os.path.join(work, "limd-" + os.path.basename(c)[:-2] + ".o")
+        run(cc + ["-c", c, "-o", o], src)
+        objs.append(o)
+    lib = os.path.join(stage, "lib", "libimobiledevice-1.0.a")
+    run(["ar", "rcs", lib] + objs, src)
+    link = [lib] + [os.path.join(stage, "lib", n) for n in ("libimobiledevice-glue-1.0.a", "libusbmuxd-2.0.a", "libplist-2.0.a", "libssl.a", "libcrypto.a")] \
+        + ["-framework", "CoreFoundation", "-framework", "SystemConfiguration", "-framework", "Security", "-Wl,-dead_strip"]
+    for tool in OFFICIAL_TOOLS:
+        run(cc + [os.path.join(src, "tools", tool + ".c")] + link + ["-o", os.path.join(bins, tool)], src)
+    for tool, helper in HELPERS.items():
+        run(cc + [os.path.join(HERE, "Helpers", helper)] + link + ["-o", os.path.join(bins, tool)], src)
+    for tool in OFFICIAL_TOOLS + list(HELPERS):
+        run(["strip", "-x", os.path.join(bins, tool)], src)  # drop debugging symbols; the code is unchanged
 
 
 def main():
@@ -138,65 +193,24 @@ def main():
         print("iPhone tools: up to date (build/tools-mac)")
         return
     shutil.rmtree(OUT, ignore_errors=True)
-    os.makedirs(WORK)
-    LOG = open(os.path.join(OUT, "build.log"), "w")
-    print(f"building the iPhone tools for macOS {MIN_MACOS}+ ({ARCH}); the first run takes a few minutes")
-    env = dict(os.environ, CC="clang", CXX="clang++", MACOSX_DEPLOYMENT_TARGET=MIN_MACOS,
-               CFLAGS=" ".join(ARCH_FLAGS + ["-O2"]), CXXFLAGS=" ".join(ARCH_FLAGS + ["-O2"]), LDFLAGS=" ".join(ARCH_FLAGS),
-               PKG_CONFIG_PATH=os.path.join(STAGE, "lib", "pkgconfig"), PKG_CONFIG_LIBDIR=os.path.join(STAGE, "lib", "pkgconfig"))
-    jobs = f"-j{os.cpu_count() or 4}"
-
-    print("  OpenSSL")
-    src = unpack("openssl")
-    run(["perl", "./Configure", f"darwin64-{ARCH}-cc", "no-shared", "no-tests", "no-docs", f"--prefix={STAGE}", "--libdir=lib",
-         f"-mmacosx-version-min={MIN_MACOS}"], src, env)
-    run(["make", jobs, "build_libs"], src, env)
-    run(["make", "install_dev"], src, env)
-
-    for name, extra in [("libplist", ["--without-cython", "--without-tools"]), ("libimobiledevice-glue", []), ("libusbmuxd", [])]:
-        print("  " + name)
-        src = unpack(name)
-        run(["./configure", f"--prefix={STAGE}", "--disable-shared", "--enable-static"] + extra, src, env)
-        run(["make", jobs], src, env)
-        run(["make", "install"], src, env)
-
-    # libimobiledevice: compiled directly, because its configure script insists on libtatsu, which
-    # only a tool PortHop does not use (ideviceimagemounter) needs.
-    print("  libimobiledevice")
-    src = unpack("libimobiledevice")
-    with open(os.path.join(src, "config.h"), "w") as f:
-        f.write(CONFIG_H)
-    afc = os.path.join(src, "tools", "afcclient.c")
-    text = open(afc).read()
-    if text.count(AFCCLIENT_PATCH[0]) != 1:
-        sys.exit("afcclient.c no longer looks as expected; review AFCCLIENT_PATCH before building")
-    open(afc, "w").write(text.replace(*AFCCLIENT_PATCH))
-    cc = ["clang"] + ARCH_FLAGS + ["-O2", "-w", "-DHAVE_CONFIG_H", "-I" + src, "-I" + os.path.join(src, "include"), "-I" + os.path.join(STAGE, "include")]
-    objs = []
-    for c in sorted(glob.glob(os.path.join(src, "src", "*.c")) + glob.glob(os.path.join(src, "common", "*.c"))):
-        o = os.path.join(WORK, "limd-" + os.path.basename(c)[:-2] + ".o")
-        run(cc + ["-c", c, "-o", o], src)
-        objs.append(o)
-    lib = os.path.join(STAGE, "lib", "libimobiledevice-1.0.a")
-    run(["ar", "rcs", lib] + objs, src)
-    link = [lib] + [os.path.join(STAGE, "lib", n) for n in ("libimobiledevice-glue-1.0.a", "libusbmuxd-2.0.a", "libplist-2.0.a", "libssl.a", "libcrypto.a")] \
-        + ["-framework", "CoreFoundation", "-framework", "SystemConfiguration", "-framework", "Security", "-Wl,-dead_strip"]
     os.makedirs(bins)
-    for tool in OFFICIAL_TOOLS:
-        run(cc + [os.path.join(src, "tools", tool + ".c")] + link + ["-o", os.path.join(bins, tool)], src)
-    for tool, helper in HELPERS.items():
-        run(cc + [os.path.join(HERE, "Helpers", helper)] + link + ["-o", os.path.join(bins, tool)], src)
+    LOG = open(os.path.join(OUT, "build.log"), "w")
+    print(f"building the iPhone tools for macOS {MIN_MACOS}+ (Apple Silicon and Intel); the first run takes a few minutes")
+    jobs = f"-j{os.cpu_count() or 4}"
+    for arch in ARCHS:
+        build_arch(arch, jobs)
     for tool in wanted:
-        run(["strip", "-x", os.path.join(bins, tool)], src)  # drop debugging symbols; the code is unchanged
+        run(["lipo", "-create"] + [os.path.join(OUT, arch, "bin", tool) for arch in ARCHS] + ["-output", os.path.join(bins, tool)], OUT)
 
     # Licences and a record of the exact sources, to publish alongside the app.
+    first = os.path.join(OUT, next(iter(ARCHS)), "work")
     lines = ["PortHop bundles these open-source programs and libraries, built from the official source releases below",
-             f"by build_tools.py for macOS {MIN_MACOS} and later ({ARCH}). The source code is published with every PortHop",
-             "release as PortHop-sources.zip: https://github.com/ARAVINDHRAJA123/porthop/releases", ""]
+             f"by build_tools.py for macOS {MIN_MACOS} and later (Apple Silicon and Intel). The source code is published with every",
+             "PortHop release as PortHop-sources.zip: https://github.com/ARAVINDHRAJA123/porthop/releases", ""]
     for name, (url, sha, licences) in SOURCES.items():
         d = os.path.join(OUT, "licenses", name)
         os.makedirs(d, exist_ok=True)
-        top = os.path.join(WORK, os.path.basename(url).rsplit(".tar", 1)[0])
+        top = os.path.join(first, os.path.basename(url).rsplit(".tar", 1)[0])
         for lic in licences:
             shutil.copy(os.path.join(top, lic), os.path.join(d, lic))
         lines.append(f"{name}: {url}\n  SHA-256 {sha}")
@@ -205,10 +219,10 @@ def main():
               "  libimobiledevice) and Apache-2.0 (OpenSSL). Change made to the official source: in afcclient, bytes",
               "  outside ASCII are kept when commands come from another program (see AFCCLIENT_PATCH in build_tools.py)."]
     open(os.path.join(OUT, "SOURCES.txt"), "w").write("\n".join(lines) + "\n")
-    shutil.rmtree(WORK)
+    for arch in ARCHS:
+        shutil.rmtree(os.path.join(OUT, arch, "work"))
     open(stamp_file, "w").write(stamp())
-    print("iPhone tools: built", len(wanted), "programs into build/tools-mac/bin")
-
+    print("iPhone tools: built", len(wanted), "programs for Apple Silicon and Intel into build/tools-mac/bin")
 
 if __name__ == "__main__":
     main()

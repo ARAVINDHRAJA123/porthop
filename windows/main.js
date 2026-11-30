@@ -667,7 +667,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1200, height: 780, minWidth: 940, minHeight: 600, backgroundColor: nativeTheme.shouldUseDarkColors ? '#070e1b' : '#f9f9ff', title: 'PortHop',
     autoHideMenuBar: true, show: false,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true,
       additionalArguments: TEST && env.PORTHOP_UI_TEST ? ['--porthop-ui-test=' + env.PORTHOP_UI_TEST] : [] },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));

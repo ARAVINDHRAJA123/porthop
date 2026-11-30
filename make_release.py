@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds everything for a public release into release/:
 
-  PortHop-<version>-mac.zip       the Mac app (Apple Silicon, macOS 13 and later)
+  PortHop-<version>-mac.zip       the Mac app (Apple Silicon and Intel, macOS 13 and later)
   PortHop-<version>-windows.zip   the Windows app (64-bit Windows 10 and 11)
   PortHop-<version>-setup.exe     the Windows installer, when windows/installer/Output/PortHop-Setup.exe was built (on Windows)
   PortHop-<version>-sources.zip   PortHop's own code plus the exact source of every bundled tool and library

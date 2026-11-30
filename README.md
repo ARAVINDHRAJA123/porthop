@@ -105,7 +105,7 @@ Password-protected (encrypted) backups are supported: the app asks for the backu
 
 ## Command line
 
-`porthop` drives the same engine from Terminal, for scripts and automation: `porthop devices`, `porthop groups`, `porthop copy <group> <folder> [--pattern …] [--names …] [--heic-to-jpeg] [--edited] [--live] [--no-location] [--json]`, `porthop backup <folder>`, `porthop music <folder>`, `porthop apps`, `porthop indicators [file.stix2]` and `porthop check <backup folder>` (or `porthop check` for a connected Android phone; exit code 1 when something matches). A copy run again copies only what's new, and the exit code says whether everything made it. On the Mac it lives at `PortHop.app/Contents/Helpers/porthop` (⋯ ▸ *Command-Line Tool…* shows how to link it into your path); on Windows it is `porthop.cmd` next to `PortHop.exe`.
+`porthop` drives the same engine from Terminal, for scripts and automation: `porthop devices`, `porthop groups`, `porthop copy <group> <folder> [--pattern …] [--names …] [--heic-to-jpeg] [--edited] [--live] [--no-location] [--json]`, `porthop backup <folder>`, `porthop music <folder>`, `porthop apps`, `porthop indicators [file.stix2]` and `porthop check <backup folder>` (or `porthop check` for a connected Android phone; exit code 1 when something matches). For an encrypted backup it asks for the password without showing it, or reads the first line piped in, so the password never has to be on the command line, where other programs could see it. A copy run again copies only what's new, and the exit code says whether everything made it. On the Mac it lives at `PortHop.app/Contents/Helpers/porthop` (⋯ ▸ *Command-Line Tool…* shows how to link it into your path); on Windows it is `porthop.cmd` next to `PortHop.exe`.
 
 ## Updates
 
@@ -117,11 +117,11 @@ The app reads the device's internal `PhotoData/Photos.sqlite`, which Apple does 
 
 ## Build and test
 
-- `./build.sh` builds and ad-hoc signs the app. Add `--install` to also copy it into Applications. It needs only Xcode (or its command-line tools): the iPhone tools inside the app are built from their official source by `build_tools.py` (about a minute the first time, cached afterwards).
+- `./build.sh` builds and ad-hoc signs the app. Add `--install` to also copy it into Applications. It needs only Xcode (or its command-line tools): the iPhone tools inside the app are built from their official source by `build_tools.py` (about a minute and a half the first time, cached afterwards). The app, `porthop` and the tools are universal: each is compiled for Apple Silicon and for Intel, then joined into one program.
 - `Tests/run_tests.sh` runs the export engine against a simulated iPhone; no real device is touched.
 - The environment variables used for automated UI checks only work in builds compiled with `-D UITEST`; normal builds ignore them.
 
-Runs on Apple Silicon Macs with macOS 13 or later. Not notarized: on another Mac, right-click → Open the first time.
+Runs on Apple Silicon and Intel Macs with macOS 13 or later. Not notarized: on another Mac, right-click → Open the first time.
 
 PortHop is released under the MIT licence (see `LICENSE`). The bundled open-source tools keep their own licences (GPL, LGPL, Apache); each app carries them, with a `SOURCES.txt` naming the exact source used.
 

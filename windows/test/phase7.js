@@ -131,6 +131,15 @@ module.exports = async function phase7({ T, check, macTests, tools, dev, hidden,
   ok('phone report; signed update downloads (shared case)', page.includes('91% of its original capacity') && page.includes('<td>312</td>') && !page.includes('35 000000')
     && page.includes('Parts and Service History') && updates.verify(sample, sig, key) && !updates.verify(tampered, sig, key) && !updates.verify(sample, sig, other)
     && !updates.verify(sample, 'junk', key) && picked.zip && picked.zip.name === 'PortHop-9.9.9-windows.zip' && picked.setup === null);
+  // The release zip unpacks to the packager's folder name, PortHop-win32-x64; the updater must find PortHop.exe there.
+  const unpacked = path.join(T, 'update-unpacked'), packed = path.join(unpacked, 'PortHop-win32-x64');
+  fs.mkdirSync(packed, { recursive: true }); fs.writeFileSync(path.join(packed, 'PortHop.exe'), '');
+  fs.mkdirSync(path.join(T, 'update-empty'), { recursive: true });
+  ok('the zip update finds PortHop.exe in the zip\'s folder', updates.appFolder(unpacked) === packed && updates.appFolder(packed) === packed
+    && updates.appFolder(path.join(T, 'update-empty')) === null && updates.appFolder(path.join(T, 'no-such-folder')) === null);
+  const fin = updates.finishScript(4242, 'C:\\Temp\\new\\PortHop', 'C:\\Apps\\100% Sure!');
+  ok('the zip update script keeps % and ! in folder names', fin.includes('robocopy "C:\\Temp\\new\\PortHop" "C:\\Apps\\100%% Sure!"')
+    && fin.includes('start "" "C:\\Apps\\100%% Sure!\\PortHop.exe"') && fin.includes('setlocal DisableDelayedExpansion') && fin.includes('PID eq 4242'), fin);
 
   // The command line's new commands.
   const cli = (...a) => { try { return { code: 0, out: execFileSync(process.execPath, [path.join(__dirname, '..', 'cli.js'), ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) }; } catch (e) { return { code: e.status, out: String(e.stdout || '') }; } };
@@ -140,5 +149,13 @@ module.exports = async function phase7({ T, check, macTests, tools, dev, hidden,
   ok('porthop command line: indicators, check, music, apps', k1.out.includes('17 indicators from 1 source') && k2.code === 1 && k2.out.includes('"spyware": "StalkTest"')
     && k3.code === 0 && k4.code === 1 && k4.out.includes('"found": "droidspyd"') && k5.code === 0 && k5.out.includes('"copied": 5') && k6.out.includes('com.example.notes\tTabs & Notes'),
   JSON.stringify([k1, k2.code, k3, k4.code, k5, k6]));
+
+  // An encrypted backup's password is typed at a prompt or piped in, so it never shows in the process list.
+  const secure = path.join(T, 'securebackup', '0000-SECURE');
+  execFileSync(path.join(macTests, 'encrypt_fake_backup.py'), [path.join(T, 'cleanbackup', '0000-TEST'), secure, 'correct horse']);
+  const piped = (input) => { try { execFileSync(process.execPath, [path.join(__dirname, '..', 'cli.js'), 'check', secure], { encoding: 'utf8', input, stdio: 'pipe' }); return { code: 0, err: '' }; } catch (e) { return { code: e.status, err: String(e.stderr || '') }; } };
+  const p1 = piped('correct horse\n'), p2 = piped(''), p3 = piped('wrong\n');
+  ok('porthop check: an encrypted backup\'s password is piped in, not given on the command line', p1.code === 0 && p2.code === 2 && p2.err.includes('pipe it in')
+    && p3.code === 2 && p3.err.includes("didn't open"), JSON.stringify([p1, p2, p3]));
   return failures;
 };

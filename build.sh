@@ -4,14 +4,22 @@ set -euo pipefail
 cd "$(dirname "$0")"
 APP="PortHop.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -swift-version 5 -O -target arm64-apple-macos13.0 -parse-as-library \
-  Sources/*.swift -lsqlite3 -o "$APP/Contents/MacOS/PortHop"
-# The porthop command line: the same engine, in Helpers (next to the tools it drives).
-mkdir -p "$APP/Contents/Helpers"
-swiftc -swift-version 5 -O -target arm64-apple-macos13.0 Sources/Models.swift Sources/Device.swift Sources/Catalog.swift Sources/Exporter.swift \
-  Sources/Backup.swift Sources/Android.swift Sources/LocationScrubber.swift Sources/Spyware.swift Sources/BackupReader.swift Sources/BackupCrypto.swift \
-  Sources/Apps.swift Sources/Music.swift CLI/main.swift -lsqlite3 -o "$APP/Contents/Helpers/porthop"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers" build/swift
+# The app, and the porthop command line (the same engine, in Helpers next to the tools it drives). Each is compiled for
+# Apple Silicon and for Intel at the same time, then the two halves are joined into one program that runs on both.
+# (The halves are named app-* and cli-*: "PortHop" and "porthop" are the same name on a case-insensitive disk.)
+CLI_SOURCES=(Sources/Models.swift Sources/Device.swift Sources/Catalog.swift Sources/Exporter.swift Sources/Backup.swift Sources/Android.swift
+  Sources/LocationScrubber.swift Sources/Spyware.swift Sources/BackupReader.swift Sources/BackupCrypto.swift Sources/Apps.swift Sources/Music.swift CLI/main.swift)
+compile() {
+  swiftc -swift-version 5 -O -target "$1-apple-macos13.0" -parse-as-library Sources/*.swift -lsqlite3 -o "build/swift/app-$1"
+  swiftc -swift-version 5 -O -target "$1-apple-macos13.0" "${CLI_SOURCES[@]}" -lsqlite3 -o "build/swift/cli-$1"
+}
+compile arm64 & arm=$!
+compile x86_64 & intel=$!
+wait $arm; wait $intel
+lipo -create build/swift/app-arm64 build/swift/app-x86_64 -output "$APP/Contents/MacOS/PortHop"
+lipo -create build/swift/cli-arm64 build/swift/cli-x86_64 -output "$APP/Contents/Helpers/porthop"
+if cmp -s "$APP/Contents/MacOS/PortHop" "$APP/Contents/Helpers/porthop"; then echo "build.sh: the app and porthop came out as the same program"; exit 1; fi
 cp Info.plist "$APP/Contents/Info.plist"
 # The public half of the update-signing key (made by make_release.py): installs check every download against it.
 if [ -f update-key.pub ]; then plutil -replace PortHopUpdateKey -string "$(tr -d '[:space:]' < update-key.pub)" "$APP/Contents/Info.plist"; fi

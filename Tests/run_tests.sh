@@ -30,8 +30,13 @@ set +e
 spy="$("$T/porthop" check "$T/spybackup/0000-SPY" --json)"; code4=$?
 "$T/porthop" check "$T/backup/0000-TEST" >/dev/null; code5=$?
 music="$("$T/porthop" music "$T/cli-music" --json 2>/dev/null)"; code6=$?
+# An encrypted backup's password is typed at a prompt or piped in, so it never shows in the process list.
+printf 'correct horse\n' | "$T/porthop" check "$T/backup/0000-SECURE" >/dev/null 2>&1; code7=$?
+locked="$("$T/porthop" check "$T/backup/0000-SECURE" 2>&1 </dev/null)"; code8=$?
+printf 'wrong\n' | "$T/porthop" check "$T/backup/0000-SECURE" >/dev/null 2>&1; code9=$?
 set -e
-has "$spy" '"spyware" : "StalkTest"'; has "$music" '"copied" : 5'; has "$("$T/porthop" apps)" $'com.example.notes	Tabs & Notes'
+has "$spy" '"spyware" : "StalkTest"'; has "$music" '"copied" : 5'; has "$("$T/porthop" apps)" $'com.example.notes	Tabs & Notes'; has "$locked" "pipe it in"
 [ $code4 -eq 1 ] && [ $code5 -eq 0 ] && [ $code6 -eq 0 ] || { echo "  porthop: check/music exit codes $code4 $code5 $code6"; cli_fail=1; }
+[ $code7 -eq 0 ] && [ $code8 -eq 2 ] && [ $code9 -eq 2 ] || { echo "  porthop: password exit codes $code7 $code8 $code9"; cli_fail=1; }
 [ "$(find "$T/cli-out" -type f \( -name '*.JPG' -o -name '*.MOV' \) | wc -l | tr -d ' ')" = "38" ] || { echo "  porthop: wrong file count"; cli_fail=1; }
 if [ $cli_fail = 0 ]; then echo "PASS porthop command line"; else echo "FAIL porthop command line"; exit 1; fi

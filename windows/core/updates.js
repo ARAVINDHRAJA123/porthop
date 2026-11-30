@@ -85,18 +85,31 @@ async function install(r, appDir, status = () => {}, fetchImpl = fetch) {
   const unpacked = path.join(temp, 'new');
   const ps = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Expand-Archive -LiteralPath '${file.replace(/'/g, "''")}' -DestinationPath '${unpacked.replace(/'/g, "''")}' -Force`], { windowsHide: true });
   const ok = await new Promise((res) => { ps.on('close', (c) => res(c === 0)); ps.on('error', () => res(false)); });
-  const inner = path.join(unpacked, 'PortHop');
-  if (!ok || !fs.existsSync(path.join(inner, 'PortHop.exe'))) return { error: 'The download was not a complete copy of PortHop.' };
-  const script = path.join(temp, 'finish-update.cmd');
-  fs.writeFileSync(script, [
-    '@echo off',
-    `:wait`,
-    `tasklist /FI "PID eq ${process.pid}" | find "${process.pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)`,
-    `robocopy "${inner}" "${appDir}" /E /IS /IT /R:3 /W:1 /NFL /NDL /NJH /NJS >nul`,
-    `start "" "${path.join(appDir, 'PortHop.exe')}"`,
-  ].join('\r\n'));
-  spawn('cmd.exe', ['/c', script], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  const inner = ok ? appFolder(unpacked) : null;
+  if (!inner) return { error: 'The download was not a complete copy of PortHop.' };
+  fs.writeFileSync(path.join(temp, 'finish-update.cmd'), finishScript(process.pid, inner, appDir));
+  // Started by its bare name from its own folder, so no path on cmd's command line can be read as a variable.
+  spawn('cmd.exe', ['/d', '/c', 'finish-update.cmd'], { cwd: temp, detached: true, stdio: 'ignore', windowsHide: true }).unref();
   return { restart: true };
 }
 
-module.exports = { isNewer, latest, REPO, verify, windowsAssets, install, publicKey };
+/// The folder holding PortHop.exe in an unpacked release zip: the zip's one top folder (the packager names it
+/// PortHop-win32-x64), or the top level itself.
+function appFolder(dir) {
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return null; }
+  return [dir, ...names.map((n) => path.join(dir, n))].find((d) => fs.existsSync(path.join(d, 'PortHop.exe'))) || null;
+}
+
+/// The script that finishes a zip update: it waits for PortHop (`pid`) to close, mirrors the new files from `from` into `to`
+/// and opens PortHop again. A batch file reads "%name%" as a variable even inside quotes, so every % in a path is written
+/// doubled, and delayed expansion (which would read "!") is switched off.
+function finishScript(pid, from, to) {
+  const q = (p) => String(p).replace(/%/g, '%%');
+  return ['@echo off', 'setlocal DisableDelayedExpansion', ':wait',
+    `tasklist /FI "PID eq ${pid}" | find "${pid}" >nul && (timeout /t 1 /nobreak >nul & goto wait)`,
+    `robocopy "${q(from)}" "${q(to)}" /E /IS /IT /R:3 /W:1 /NFL /NDL /NJH /NJS >nul`,
+    `start "" "${q(path.win32.join(to, 'PortHop.exe'))}"`].join('\r\n');
+}
+
+module.exports = { isNewer, latest, REPO, verify, windowsAssets, install, publicKey, finishScript, appFolder };

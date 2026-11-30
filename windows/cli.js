@@ -16,6 +16,37 @@ const flag = (n) => { const i = args.indexOf(n); if (i < 0) return false; args.s
 const option = (n) => { const i = args.indexOf(n); if (i < 0 || i + 1 >= args.length) return null; const v = args[i + 1]; args.splice(i, 2); return v; };
 const fail = (s, code = 2) => { process.stderr.write(s + '\n'); process.exit(code); };
 const emit = (v) => console.log(JSON.stringify(v, null, 2));
+// An encrypted backup's password: typed at a prompt that doesn't show it, or the first line piped in. On the command line
+// it would be in the process list, where other programs can read it.
+function askPassword() {
+  const input = process.stdin;
+  return new Promise((resolve) => {
+    if (input.isTTY && typeof input.setRawMode === 'function') {
+      let typed = '';
+      const done = (value) => { input.removeListener('data', onKey); input.setRawMode(false); input.pause(); process.stderr.write('\n'); resolve(value); };
+      const onKey = (chunk) => {
+        for (const ch of String(chunk)) {
+          if (ch === '\r' || ch === '\n' || ch === '\u0004') return done(typed || null);
+          if (ch === '\u0003') { done(null); process.exit(130); }
+          if (ch === '\u001b') return;   // an arrow or function key: not part of a password
+          if (ch === '\u007f' || ch === '\b') typed = Array.from(typed).slice(0, -1).join('');
+          else if (ch >= ' ') typed += ch;
+        }
+      };
+      input.setRawMode(true);   // before the prompt, so nothing typed after it is shown
+      process.stderr.write('Backup password: ');
+      input.setEncoding('utf8'); input.on('data', onKey); input.resume();
+      return;
+    }
+    let text = '';
+    const finish = () => { input.pause(); resolve(text.split(/\r?\n/)[0] || null); };
+    input.setEncoding('utf8');
+    input.on('data', (d) => { text += d; if (/\r?\n/.test(text)) finish(); });
+    input.on('end', finish);
+    input.on('error', () => resolve(null));
+    input.resume();
+  });
+}
 const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad, from a terminal.
 
   porthop devices                    the connected devices
@@ -30,7 +61,7 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
   porthop indicators [file.stix2]    download the public spyware indicators (or add a file someone sent you)
   porthop check <backup folder>      check an iPhone backup for known spyware (exit code 1 when something matches)
   porthop check                      check a connected Android phone for known spyware and stalkerware
-      --password <password>          for an encrypted backup
+      an encrypted backup's password is asked for, or read from the first line piped in
 
   Pattern tokens: ${TOKENS}
   Options: --device <id> picks a device when several are connected; --json prints machine-readable results.`;
@@ -67,10 +98,15 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
     return;
   }
   const password = option('--password');
+  if (password !== null) process.stderr.write('Note: other programs can read a password given with --password. Leave it out and porthop asks for it.\n');
   if (command === 'check' && args[0]) {
     const set = indicators();
-    const o = await bk.BackupReader.open(path.resolve(args[0]), password);
-    if (o.needsPassword) fail('This backup is encrypted: add --password <its password>.');
+    let o = await bk.BackupReader.open(path.resolve(args[0]), password);
+    if (o.needsPassword && password === null) {
+      const typed = await askPassword();
+      if (typed) o = await bk.BackupReader.open(path.resolve(args[0]), typed);
+    }
+    if (o.needsPassword) fail('This backup is encrypted. Run porthop in a terminal to type its password, or pipe it in: porthop check <folder> < password-file');
     if (o.wrongPassword) fail("That password didn't open the backup.");
     if (!o.reader) fail("That folder isn't a readable backup (it should hold Manifest.db).", 3);
     let r;

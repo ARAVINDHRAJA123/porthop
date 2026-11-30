@@ -322,6 +322,16 @@ tests and the documentation.
 | 15 | `porthop.cmd` lacked `check`, `indicators`, `apps` and `music`, which the README described. They were added and tested. | Low | Windows |
 | 16 | Windows was at version 2.1.0 while the Mac was at 2.2. Windows is now 2.2.0. | Low | Windows |
 
+### Fixed after the audit (items it left open)
+
+| # | Finding | Severity | Where |
+| :--- | :--- | :--- | :--- |
+| 17 | `porthop check --password` put an encrypted backup's password in the process list, where other programs can read it. Both command lines now ask for it at a prompt that hides what is typed, or read the first line piped in. `--password` still works, with a warning. Tested on a terminal and piped, with the right and a wrong password. | Low (security) | Both |
+| 18 | The Windows main window ran its preload without Chromium's sandbox. The sandbox is now on. The preload only uses what a sandboxed page may (the call bridge, paths of dropped files, the test flag); the window was launched and called through the bridge to check. | Low (security) | Windows |
+| 19 | The script that finishes a zip update read a `%` in the app's folder name as a variable. Paths in it are now written with `%` doubled, delayed expansion (`!`) is off, and the script is started by its bare name from its own folder. A test case was added. | Low | Windows |
+| 20 | The Mac app, `porthop` and the bundled tools ran on Apple Silicon only. All are now universal: each is compiled for Apple Silicon and for Intel from the same sources, then joined with `lipo`. Both halves link only to macOS's own libraries and need macOS 13. | Medium | Mac |
+| 21 | Found while checking the 2.2 release build: the Windows zip unpacks to `PortHop-win32-x64` (the packager's folder name), but the zip updater looked for a folder named `PortHop`, so every zip update would have stopped with "not a complete copy of PortHop". It now finds the folder that holds `PortHop.exe`. Checked against the real release zip, and a test case was added. | High | Windows |
+
 ### Checked and sound
 
 - **Section 2 findings:** every fix is present in the code.
@@ -373,9 +383,6 @@ tests and the documentation.
   - Developer ID signing and notarization, which needs an Apple Developer account.
   - Windows code signing, so SmartScreen doesn't warn.
   - Building the Inno installer, which has to be done on Windows.
-- **Intel Mac build:** the bundled tools are built for Apple Silicon only.
-- **`porthop check --password`:** the password appears in the process list. A prompt would be safer.
-- **Windows sandbox:** the main window's preload runs without Chromium's sandbox (context isolation is on, Node integration is off). Turning the sandbox on needs a check of the preload's test hook.
-- **Windows zip update:** the small script that finishes the update would expand a `%` in the app's folder name (rare).
+- **Intel Macs:** the universal build has not run on an Intel Mac yet. The Mac it was built on has no Rosetta, so only the Apple Silicon half was run.
 - **Not offered on Windows:** removing copied items from an iPhone, and earlier-version snapshots (NTFS has no clones).
 - **Update-signing key:** back up `~/.porthop-release/update-signing-key.pem`. Without it, no future update can be signed.
