@@ -1,0 +1,55 @@
+{
+  "buildDate": "2026-12-11",
+  "email": "  Buyer@Example.com ",
+  "emailHash": "6a6c26195c3682faa816966af789717c",
+  "cases": [
+    {
+      "name": "valid key",
+      "key": "PORTHOP-eyJlIjoiNmE2YzI2MTk1YzM2ODJmYWE4MTY5NjZhZjc4OTcxN2MiLCJlZCI6InBybyIsImkiOiIyMDI2LTEyLTExIiwidSI6IjIwMjctMTItMTEiLCJ2IjoxfQ.DsB6Q5MCnqcnEhlvUQ7zR8GIw9Fh-Tv-k8QC8fvtPz4PTMejkl3dArs8FGwgMWg7sdNpUIHV-lmQt0bXeBy4BQ",
+      "status": "valid",
+      "until": "2027-12-11"
+    },
+    {
+      "name": "valid key with spaces and a line break",
+      "key": "  PORTHOP-eyJlIjoiNmE2YzI2MTk1Yz\nM2ODJmYWE4MTY5NjZhZjc4OTcxN2MiLCJlZCI6InBybyIsImkiOiIyMDI2LTEyLTExIiwidSI6IjIwMjctMTItMTEiLCJ2IjoxfQ.DsB6Q5MCnqcnEhlvUQ7zR8GIw9Fh-Tv-k8QC8fvtPz4PTMejkl3dArs8FGwgMWg7sdNpUIHV-lmQt0bXeBy4BQ ",
+      "status": "valid",
+      "until": "2027-12-11"
+    },
+    {
+      "name": "year of updates ended before this build",
+      "key": "PORTHOP-eyJlIjoiNmE2YzI2MTk1YzM2ODJmYWE4MTY5NjZhZjc4OTcxN2MiLCJlZCI6InBybyIsImkiOiIyMDI1LTA2LTAxIiwidSI6IjIwMjYtMDYtMDEiLCJ2IjoxfQ.80WzGSLTHxMfqEXEOEX_9L_YzTFUTirMB4BVX-11GT4SWlxdxy2oBUsDQA33UollotJuARkiWcdWJiQyPMf9BQ",
+      "status": "updatesEnded",
+      "until": "2026-06-01"
+    },
+    {
+      "name": "another edition",
+      "key": "PORTHOP-eyJlIjoiNmE2YzI2MTk1YzM2ODJmYWE4MTY5NjZhZjc4OTcxN2MiLCJlZCI6InRlYW0iLCJpIjoiMjAyNi0xMi0xMSIsInUiOiIyMDI3LTEyLTExIiwidiI6MX0.OMT6Ac5TuLwM3iFk9PUVoZdrd8JV1eTlWzhmRxopv_LvC0rY5s_vt4Zd_gZ4mP4F_r6ku4GumFpatBcc0xkgDg",
+      "status": "invalid"
+    },
+    {
+      "name": "signed with another key",
+      "key": "PORTHOP-eyJlIjoiNmE2YzI2MTk1YzM2ODJmYWE4MTY5NjZhZjc4OTcxN2MiLCJlZCI6InBybyIsImkiOiIyMDI2LTEyLTExIiwidSI6IjIwMjctMTItMTEiLCJ2IjoxfQ.iBIbmREqjlejr2UMgb3QEKiGRMYZoToW90cHU2ta_YSffTymEA_sWkvslGIeuLzEF-sbd6CfZgnbyD1bLhA8Cw",
+      "status": "invalid"
+    },
+    {
+      "name": "changed after signing",
+      "key": "PORTHOP-eyJlIjoiNmE2YzI2MTk1YzM2ODJmYWE4MTY5NjZhZjc4OTcxN2MiLCJlZCI6InBybyIsImkiOiIyMDI2LTEyLTExIiwidSI6IjIwMjctMTItMTEiLCJ2IjoxAQ.DsB6Q5MCnqcnEhlvUQ7zR8GIw9Fh-Tv-k8QC8fvtPz4PTMejkl3dArs8FGwgMWg7sdNpUIHV-lmQt0bXeBy4BQ",
+      "status": "invalid"
+    },
+    {
+      "name": "cut short",
+      "key": "PORTHOP-eyJlIjoiNmE2YzI2MTk1YzM2ODJmYWE4",
+      "status": "invalid"
+    },
+    {
+      "name": "not a key",
+      "key": "hello",
+      "status": "invalid"
+    },
+    {
+      "name": "empty",
+      "key": "",
+      "status": "none"
+    }
+  ]
+}

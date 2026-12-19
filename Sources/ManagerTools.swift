@@ -10,6 +10,7 @@ extension DeviceManager {
         songs = []; musicLoaded = false; musicMessage = ""
         spyReport = nil; spyMessage = ""; spyNeedsPassword = false
         androidCopied = []; phoneWiFiSync = nil
+        tuneState = nil; tuneProfile = nil; tuneCandidates = []; tuneBefore = nil; tuneAfter = nil; tuneJournal = nil; tuneOutstanding = 0; tuneMessage = ""
     }
 
     // MARK: Spyware check
@@ -101,7 +102,9 @@ extension DeviceManager {
     // MARK: Phone report
 
     func savePhoneReport(to url: URL) {
-        savePage(PhoneReport.html(name: deviceName, details: details, isAndroid: isAndroid), as: url) { self.powerMessage = $0 }
+        var html = PhoneReport.html(name: deviceName, details: details, isAndroid: isAndroid)
+        if isAndroid, let device, let j = TuneUp.journals(serial: device.udid, in: TuneUp.journalsFolder).first { html += TuneUp.reportHTML(j) }
+        savePage(html, as: url) { self.powerMessage = $0 }
     }
 
     // MARK: Apps

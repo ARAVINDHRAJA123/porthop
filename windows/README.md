@@ -37,6 +37,13 @@ The main screen, Shores, shows your phone's photo groups on the left and places 
 - Command line: also `porthop.cmd music <folder> | apps | indicators | check`. An encrypted backup's password is asked for without showing it, or read from the first line piped in.
 - Updates: ⋯ ▸ Check for updates (also weekly by itself unless turned off). *Install and Restart* downloads the update, checks its signature, and installs it (the installer version runs the new installer; the zip version updates its own folder).
 
+- Vault (device menu or ⋯ ▸ Vault…): every photo and video from iPhones and Android phones on an external drive, each file stored once (named by its SHA-256), every backup a dated snapshot, photos deleted on the phone kept and marked. Windows drives can't clone files, so the vault is browsed in PortHop itself; *Check the vault* re-reads files and reports damage; copy any stretch back out to a folder. The same layout as the Mac app writes, so one drive works with both.
+- Android tune-up (device menu): measures late frames, memory and running programs, switches off ad and extra apps from a brand profile (Xiaomi, Redmi and POCO for now) for the phone's user only, writes every change to an undo journal first, measures again, and *Undo all* puts everything back.
+- PortHop Pro (⋯ ▸ PortHop Pro…): the vault backups, switching apps off, hops on plug-in, chat export, screen recording and copy reports. ₹999 in India or US$19 elsewhere, once, with a year of updates; keys are checked offline. Restoring from a vault, measuring and undoing a tune-up stay free. *Copy diagnostics* (⋯ menu) copies the version, Windows, the phone's model and the last problem for a support message, with nothing personal.
+- Command line: `porthop.cmd vault <drive>`, `vault status | verify | export`, and `porthop.cmd licence [key]`.
+
+Nothing on Windows has been tried on a real PC yet: see "Not tested yet" in the main README for every phone, system and feature still to be checked on real hardware.
+
 ## Not included
 
 WhatsApp transfer between phones, photo thumbnails grid.

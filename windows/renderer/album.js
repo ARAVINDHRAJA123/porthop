@@ -165,7 +165,7 @@ async function exportSheet(meta, query, ids, totalBytes, n, preset) {
     facts.heic ? check('convertHEIC', `Convert HEIC photos to JPEG (${plural(facts.heic, 'photo')})`) : null,
     check('includeLiveVideo', 'Include the short video of each Live Photo'), check('useOriginalNames', 'Use original file names when the device kept them'),
     check('skipExisting', 'Skip files already in this folder (same name and size)'), check('setDates', 'Set each file’s date to when it was taken'),
-    check('removeLocation', 'Remove location from the copies (nothing is re-encoded)'), check('saveReport', 'Save a copy report (a list of what was and wasn’t copied, in “PortHop Reports”)'),
+    check('removeLocation', 'Remove location from the copies (nothing is re-encoded)'), state.pro ? check('saveReport', 'Save a copy report (a list of what was and wasn’t copied, in “PortHop Reports”)') : h('div', { class: 'dim', style: 'font-size:12.5px' }, 'Copy reports (a list of what was and wasn’t copied) are part of PortHop Pro.'),
     nameRow, nameExample,
     h('label', {}, 'Folders: ', h('select', { onchange: (e) => { opt.subfolder = e.target.value; patternRow.classList.toggle('hidden', opt.subfolder !== 'custom'); } }, h('option', { value: 'flat' }, 'One folder'), h('option', { value: 'yearMonth' }, 'By month (2026-11)'), h('option', { value: 'iphoneFolder' }, 'By device folder (100APPLE)'), h('option', { value: 'custom' }, 'Custom pattern…'))), patternRow);
   openModal(h('div', { class: 'sheet' }, h('h2', {}, `Copy ${plural(total, 'item')} from ${meta.title}`), h('div', { class: 'dim' }, `${bytes(totalBytes)} to copy. Nothing is removed from your ${kindWord()}.`),

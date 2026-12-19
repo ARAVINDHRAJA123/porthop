@@ -16,10 +16,11 @@ api.on('state', (s) => { state = s; drawTopBar(); drawMain(false); autoHops(s); 
 // Saved hops marked to run by themselves: once each time their device is plugged in, one after another.
 let autoRanFor = null;
 async function autoHops(s) {
-  if (s.phase === 'noDevice') { autoRanFor = null; return; }
-  if (s.phase !== 'ready' || !s.device || s.device.kind === 'android' || autoRanFor === s.device.udid || live.export || api.test) return;
+  if (s.phase === 'noDevice') { if (autoRanFor) api.call('vault:forget'); autoRanFor = null; return; }
+  if (s.phase !== 'ready' || !s.device || autoRanFor === s.device.udid || live.export || api.test) return;
   autoRanFor = s.device.udid;
-  for (const p of await api.call('presets:auto')) {
+  const presets = s.device.kind === 'android' ? [] : await api.call('presets:auto');
+  for (const p of presets) {
     if (live.export) break;
     const r = await runExport({ title: p.title }, { album: p.albumID, filter: 'all', search: '', sort: 'date', ascending: false }, null, p.dest,
       { ...p.options, skipExisting: true, albumName: p.title }, true);
@@ -28,8 +29,9 @@ async function autoHops(s) {
         : { title: `Copied ${plural(r.copied, 'new item')}`, body: `${p.name} · ${p.dest.split(/[\\/]/).filter(Boolean).pop()}` });
     }
   }
-  // Then the daily backup, when it is turned on and due.
-  if (!live.export && await api.call('backup:autoDue')) { pendingAutoBackup = true; go('nav_backup'); }
+  // Then the vault, for a phone set to back up into it by itself (Pro), and the daily backup, when it is turned on and due.
+  if (!live.export && await api.call('vault:autoDue')) await api.call('vault:backup', { automatic: true });
+  if (s.device.kind !== 'android' && !live.export && await api.call('backup:autoDue')) { pendingAutoBackup = true; go('nav_backup'); }
 }
 api.on('export:progress', (p) => { if (live.export) { live.export = p; updateLive(); } });
 api.on('files:progress', (t) => filesProgress && filesProgress(t));

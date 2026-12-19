@@ -7,3 +7,4 @@ release/
 .build/
 .swiftpm/
 windows/installer/Output/
+windows/build-info.json

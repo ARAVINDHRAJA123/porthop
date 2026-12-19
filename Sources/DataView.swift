@@ -395,9 +395,9 @@ struct BackupDataView: View {
                         Button("This Chat as a PDF…") { pickFolder("Save Here") { m.saveChatPDF(to: $0) } }.disabled(m.dataGroup == nil)
                         Divider()
                         Button("Every Chat as Web Pages…") { pickFolder("Save Here") { m.saveEveryChat(to: $0) } }
-                    } label: { Label("Save Chat As", systemImage: "doc.richtext") }
-                    .menuStyle(.borderlessButton).fixedSize()
-                    .help("Web pages open in any browser with the chat's photos and files; PDFs are ready to print or share")
+                    } label: { Label(m.isPro ? "Save Chat As" : "Save Chat As (Pro)", systemImage: "doc.richtext") }
+                    .menuStyle(.borderlessButton).fixedSize().disabled(!m.isPro)
+                    .help(m.isPro ? "Web pages open in any browser with the chat's photos and files; PDFs are ready to print or share" : "Saving chats as web pages and PDF is part of PortHop Pro")
                 }
                 if kind == .contacts || kind == .calendar {
                     Button { pickFolder("Save Here") { m.saveStandardFile(to: $0) } } label: {

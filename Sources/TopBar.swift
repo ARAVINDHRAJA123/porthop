@@ -38,6 +38,8 @@ struct DevicePill: View {
                 row("Apps", "square.grid.2x2") { m.selection = "nav_apps" }
                 if !m.isAndroid { row("Music & ringtones", "music.note") { m.selection = "nav_music" } }
                 row("Spyware check", "checkmark.shield") { m.selection = "nav_check" }
+                row("Vault", "externaldrive.fill.badge.timemachine") { m.selection = "nav_vault" }
+                if m.isAndroid { row("Tune-up", "gauge.with.dots.needle.67percent") { m.selection = "nav_tuneup" } }
                 Divider().padding(.vertical, 4)
                 row("Refresh", "arrow.clockwise") { m.connect(silent: false) }.disabled(m.isExporting)
             }
@@ -228,6 +230,9 @@ struct SettingsMenu: View {
     @AppStorage("autoUpdateCheck") private var autoUpdate = true
     var body: some View {
         Menu {
+            Button(m.isPro ? "PortHop Pro" : "PortHop Pro…") { m.selection = "nav_pro" }
+            Button("Vault…") { m.selection = "nav_vault" }
+            Divider()
             Toggle("Animated screen transitions", isOn: $modern)
             Divider()
             Button(m.checkingUpdates ? "Checking for Updates…" : "Check for Updates…") { m.checkForUpdates(manual: true) }.disabled(m.checkingUpdates)
@@ -260,6 +265,8 @@ struct SettingsMenu: View {
                 }
             }
             Divider()
+            Button("Copy Diagnostics") { m.copyDiagnostics() }
+            Button("Help with USB and Trust") { NSWorkspace.shared.open(Licence.faqURL) }
             Button("PortHop on GitHub") {
                 if let url = URL(string: "https://github.com/ARAVINDHRAJA123/porthop") { NSWorkspace.shared.open(url) }
             }

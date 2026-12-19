@@ -19,18 +19,40 @@ def real(p):
     assert p == "/sdcard" or p.startswith("/sdcard/"), p
     return root + p[len("/sdcard"):]
 cmd = a[0]
+import json
+XIAOMI = ["com.miui.msa.global", "com.miui.analytics", "com.miui.android.fashiongallery", "com.facebook.appmanager", "com.facebook.services",
+          "com.facebook.system", "com.xiaomi.glgm", "com.miui.bugreport", "com.miui.hybrid", "com.miui.daemon", "com.xiaomi.mipicks",
+          "com.mi.globalbrowser", "com.miui.home", "com.miui.securitycenter", "com.google.android.gms", "com.android.settings", "com.android.systemui"]
+STATE = os.path.join(os.path.dirname(root.rstrip("/")), os.path.basename(root.rstrip("/")) + ".state.json")
+def load_state():
+    try: return json.load(open(STATE))
+    except Exception: return {"disabled": [], "removed": [], "settings": {}}
+def save_state(st): json.dump(st, open(STATE, "w"), sort_keys=True)
+BRAND = os.environ.get("FAKE_ANDROID_BRAND", "")
+if os.environ.get("FAKE_ANDROID_CMDLOG") and cmd == "shell":
+    open(os.environ["FAKE_ANDROID_CMDLOG"], "a").write(a[1] + "\n")
 if cmd == "shell":
     line = a[1]
+    rc_echo = line.endswith("; echo rc=$?")
+    if rc_echo: line = line[:-len("; echo rc=$?")].replace(" 2>&1", "")
+    blocked = os.environ.get("FAKE_INPUT_BLOCKED") and (line.startswith("input ") or line.startswith("for "))
+    if blocked:
+        print("java.lang.SecurityException: Injecting to another application requires INJECT_EVENTS permission")
+        if rc_echo: print("rc=1")
+        sys.exit(0 if rc_echo else 1)
+    if rc_echo and line.startswith("input "): print("rc=0"); sys.exit(0)
     if line == "getprop":
         for k, v in [("ro.product.model", "Pixel 8"), ("ro.product.manufacturer", "Google"), ("ro.product.device", "shiba"),
                      ("ro.build.version.release", "16"), ("ro.build.id", "BP1A.250505"), ("ro.serialno", "FAKEANDROID01"),
                      ("ro.build.version.security_patch", "2026-10-05"), ("ro.product.cpu.abi", "arm64-v8a")]:
             print("[%s]: [%s]" % (k, v))
-    elif line.startswith("getprop "): print("Pixel 8")
+    elif line == "getprop ro.product.manufacturer": print(BRAND or "Google")
+    elif line == "getprop ro.product.model": print("Redmi Note 13" if BRAND else "Pixel 8")
+    elif line.startswith("getprop "): print("Redmi Note 13" if BRAND else "Pixel 8")
     elif line.startswith("df "):
         print("Filesystem      1K-blocks     Used Available Use% Mounted on\n/dev/fuse       119771136 60000000  59771136  51% /storage/emulated")
     elif line == "dumpsys battery":
-        print("Current Battery Service state:\n  AC powered: false\n  USB powered: true\n  status: 2\n  health: 2\n  level: 76\n  scale: 100\n  Charging cycle count: 212")
+        print("Current Battery Service state:\n  AC powered: false\n  USB powered: true\n  status: 2\n  health: 2\n  level: %s\n  scale: 100\n  temperature: 312\n  Charging cycle count: 212" % os.environ.get("FAKE_BATTERY", "76"))
     elif line.startswith("ls -la "):
         d = real(shlex.split(line)[2].rstrip("/"))
         if not os.path.isdir(d): sys.exit(1)
@@ -58,11 +80,54 @@ if cmd == "shell":
             if os.path.isfile(f): os.remove(f)
             if not os.path.exists(f): print("GONE " + path)
     elif line == "pm list packages":
-        print("package:com.android.chrome\npackage:com.google.android.gms\npackage:com.fake.stalker2\npackage:com.example.app")
+        st = load_state()
+        extra = [x for x in XIAOMI if x not in st["removed"]] if BRAND else []
+        print("\n".join("package:" + x for x in ["com.android.chrome", "com.google.android.gms", "com.fake.stalker2", "com.example.app"] + extra))
+    elif line == "pm list packages -d":
+        print("\n".join("package:" + x for x in load_state()["disabled"]))
+    elif line.startswith("pm disable-user --user 0 "):
+        pkg = line.split()[-1]; st = load_state()
+        if pkg not in XIAOMI or pkg in st["removed"]: print("Error: Unknown package: " + pkg); sys.exit(1)
+        if pkg not in st["disabled"]: st["disabled"].append(pkg)
+        save_state(st); print("Package %s new state: disabled-user" % pkg)
+    elif line.startswith("pm enable "):
+        pkg = line.split()[-1]; st = load_state()
+        if pkg in st["disabled"]: st["disabled"].remove(pkg)
+        save_state(st); print("Package %s new state: enabled" % pkg)
+    elif line.startswith("pm uninstall -k --user 0 "):
+        pkg = line.split()[-1]; st = load_state()
+        if pkg not in st["removed"]: st["removed"].append(pkg)
+        save_state(st); print("Success")
+    elif line.startswith("cmd package install-existing "):
+        pkg = line.split()[-1]; st = load_state()
+        if pkg in st["removed"]: st["removed"].remove(pkg)
+        save_state(st); print("Package %s installed for user: 0" % pkg)
+    elif line.startswith("cmd package resolve-activity --brief"):
+        print("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true")
+        print("com.miui.home/.launcher.Launcher" if "HOME" in line else "com.android.settings/.MainSettings")
+    elif line == "settings get secure default_input_method": print("com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME")
+    elif line.startswith("settings get global "):
+        k = line.split()[-1]; print(load_state()["settings"].get(k, "0" if k == "package_verifier_enable" else "null"))
+    elif line.startswith("settings put global "):
+        k, v = line.split()[-2:]; st = load_state(); st["settings"][k] = v; save_state(st)
+    elif line.startswith("settings delete global "):
+        st = load_state(); st["settings"].pop(line.split()[-1], None); save_state(st); print("Deleted 1 rows")
+    elif line.startswith("dumpsys gfxinfo "):
+        if line.endswith(" reset"): pass
+        else:   # fewer late frames with every app switched off, like a real tune-up
+            off = len(load_state()["disabled"]); pct = max(2.0, 30.0 - 3.0 * off); frames = 200
+            print("Applications Graphics Acceleration Info:\nStats since: 123ns\nTotal frames rendered: %d\nJanky frames: %d (%.2f%%)\n50th percentile: 8ms" % (frames, round(frames * pct / 100), pct))
+    elif line == "dumpsys meminfo":
+        off = len(load_state()["disabled"])
+        print("Total RAM: 7,612,340K (status normal)\n Free RAM: %s,000K (   5,000K cached pss)\n Used RAM: 4,000,000K" % format(2000 + 80 * off, ","))
+    elif line.startswith("am start "): print("Starting: Intent { act=android.settings.SETTINGS }")
+    elif line.startswith("for "): pass
     elif line == "pm list packages -3":
         print("package:com.fake.stalker2\npackage:com.example.app")
     elif line in ("ps -A -o NAME", "ps -A"):
-        print("NAME\ninit\nsurfaceflinger\ncom.fake.stalker2:svc\ndroidspyd\ncom.android.chrome")
+        st = load_state()
+        extra = [x for x in XIAOMI if x not in st["disabled"] and x not in st["removed"]] if BRAND else []
+        print("\n".join(["NAME", "init", "surfaceflinger", "com.fake.stalker2:svc", "droidspyd", "com.android.chrome"] + extra))
     elif line == "settings get secure enabled_accessibility_services": print("com.fake.stalker2/com.fake.stalker2.Svc")
     elif line == "settings get secure enabled_notification_listeners": print("com.google.android.gms/.Listener:com.fake.stalker2/com.fake.N")
     elif line == "settings get global package_verifier_enable": print("0")
@@ -75,20 +140,39 @@ if cmd == "shell":
         print('Latency: 1ms\nPackage Names: ["com.fake.stalker2","com.example.app"]\nApp Sizes: [1000,2000]\nApp Data Sizes: [10,20]')
     elif line.startswith("content query --uri content://media/external/file"):
         # MediaStore: one row per photo or video, with its path as the phone sees it and its size.
+        # The vault asks for more columns: its id, the change date, the type and when it was taken (absent for some).
+        full = "_id:_data:_size:date_modified:mime_type:datetaken" in line
         n = 0
         for dirpath, _, files in sorted(os.walk(root)):
             for f in sorted(files):
-                if f.lower().rsplit(".", 1)[-1] in ("jpg", "jpeg", "png", "heic", "mp4", "mov"):
+                ext = f.lower().rsplit(".", 1)[-1]
+                if ext in ("jpg", "jpeg", "png", "heic", "mp4", "mov"):
                     p = os.path.join(dirpath, f)
-                    print("Row: %d _data=/storage/emulated/0%s, _size=%d" % (n, p[len(root):], os.path.getsize(p))); n += 1
+                    if full:
+                        mime = "video/mp4" if ext in ("mp4", "mov") else "image/jpeg"
+                        taken = "NULL" if n % 3 == 0 else str(int(os.path.getmtime(p)) * 1000)
+                        print("Row: %d _id=%d, _data=/storage/emulated/0%s, _size=%d, date_modified=%d, mime_type=%s, datetaken=%s"
+                              % (n, n + 1, p[len(root):], os.path.getsize(p), int(os.path.getmtime(p)), mime, taken))
+                    else:
+                        print("Row: %d _data=/storage/emulated/0%s, _size=%d" % (n, p[len(root):], os.path.getsize(p)))
+                    n += 1
     elif line.startswith("input "): pass
     else: sys.exit(1)
 elif cmd == "pull":
-    src, dst = real(a[-2]), a[-1]
+    srcs, dst = [x for x in a[1:-1] if not x.startswith("-")], a[-1]
     time.sleep(float(os.environ.get("FAKE_DELAY", "0")))
-    if os.path.isdir(src): shutil.copytree(src, dst)
-    elif os.path.isfile(src): shutil.copy2(src, dst)
-    else: sys.exit("adb: error: remote object does not exist")
+    if len(srcs) > 1:   # several files into an existing folder, as adb does
+        missing = False
+        for s in srcs:
+            if os.path.isfile(real(s)): shutil.copy2(real(s), os.path.join(dst, os.path.basename(s)))
+            else: missing = True
+        if missing: sys.exit("adb: error: remote object does not exist")
+    else:
+        src = real(srcs[0])
+        if os.path.isdir(dst) and os.path.isfile(src): dst = os.path.join(dst, os.path.basename(src))
+        if os.path.isdir(src): shutil.copytree(src, dst)
+        elif os.path.isfile(src): shutil.copy2(src, dst)
+        else: sys.exit("adb: error: remote object does not exist")
 elif cmd == "push":
     src, dst = a[-2], real(a[-1])
     if os.path.isdir(src): shutil.copytree(src, dst)

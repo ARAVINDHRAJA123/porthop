@@ -62,6 +62,13 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
   porthop check <backup folder>      check an iPhone backup for known spyware (exit code 1 when something matches)
   porthop check                      check a connected Android phone for known spyware and stalkerware
       an encrypted backup's password is asked for, or read from the first line piped in
+  porthop vault <drive>              back up the connected iPhone or Android phone into <drive>\\PortHop Vault:
+                                     only what's new is copied, each file is kept once, each backup is a dated snapshot (Pro)
+  porthop vault status <drive>       the vault's phones, snapshots and size
+  porthop vault verify <drive>       re-check 2% of the files plus each phone's latest snapshot (exit code 1 if any changed)
+  porthop vault export <drive> <folder> [--from 2024-01-01] [--to 2024-12-31] [--album "Goa Trip"] [--no-location]
+                                     copy files out of the vault into year and month folders (never overwrites)
+  porthop licence [key]              show PortHop Pro's status, or enter a licence key
 
   Pattern tokens: ${TOKENS}
   Options: --device <id> picks a device when several are connected; --json prints machine-readable results.`;
@@ -113,6 +120,51 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
     try { r = await spyware.scanBackup(o.reader, set); } finally { o.reader.close(); }
     report(r);
   }
+  // PortHop Pro: checked here against the key shipped with PortHop (nothing is sent anywhere). porthop.cmd runs the app's own
+  // Electron; plain Node (development and tests) may point at another key and folder.
+  const lic = require('./core/licence'), vault = require('./core/vault');
+  const packaged = !!process.versions.electron;
+  const licDir = !packaged && process.env.PORTHOP_LICENCE_DIR ? process.env.PORTHOP_LICENCE_DIR : require('./core/shell').supportDir();
+  const checkKey = (k) => lic.check(k, lic.publicKey(path.dirname(process.execPath), packaged), lic.buildDate(packaged));
+  const licence = checkKey(lic.load(licDir));
+  if (command === 'licence' || command === 'license') {
+    if (args[0]) {
+      const c = checkKey(args[0]);
+      if (c.status !== 'valid') fail(lic.describe(c));
+      lic.save(licDir, args[0]);
+      console.log(lic.describe(c)); return;
+    }
+    console.log(lic.describe(licence)); process.exit(licence.status === 'valid' ? 0 : 1);
+  }
+  // The vault's own commands need no phone; restoring and checking stay free.
+  if (command === 'vault' && ['status', 'verify', 'export'].includes(args[0])) {
+    const sub = args[0];
+    if (!args[1]) fail(`Usage: porthop vault ${sub} <drive>`);
+    const r = vault.root(path.resolve(args[1]));
+    if (!vault.exists(r)) fail(`There is no PortHop Vault at ${r}.`, 3);
+    if (sub === 'status') {
+      const st = vault.status(r);
+      if (json) emit({ files: st.objects, bytes: st.bytes, phones: st.devices, snapshots: st.snapshots.map((s) => ({ file: s.file, phone: s.deviceName, takenAt: s.takenAt, items: s.items, new: s.newItems, errors: s.errors })) });
+      else { console.log(`${st.objects} files, ${bytes(st.bytes)}, ${Object.keys(st.devices).length} phone${Object.keys(st.devices).length === 1 ? '' : 's'}`); for (const s of st.snapshots) console.log(`${s.takenAt}\t${s.deviceName}\t${s.items} items\t${s.newItems} new`); }
+      return;
+    }
+    if (sub === 'verify') {
+      const v = await vault.verify(r);
+      if (json) emit(v); else { console.log(`Checked ${v.checked} files: ${v.damaged.length} damaged, ${v.missing.length} missing.`); for (const f of v.damaged) console.log(`  damaged: ${f}`); for (const f of v.missing) console.log(`  missing: ${f}`); }
+      process.exit(v.damaged.length || v.missing.length ? 1 : 0);
+    }
+    const from = option('--from'), to = option('--to'), albumName = option('--album'), noLocation = flag('--no-location');
+    if (!args[2]) fail('Usage: porthop vault export <drive> <folder> [--from yyyy-mm-dd] [--to yyyy-mm-dd] [--album name]');
+    const day = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(s) ? new Date(`${s}T00:00:00`).getTime() / 1000 : NaN);
+    const start = from ? day(from) : null, end = to ? day(to) + 86400 : null;
+    if (Number.isNaN(start) || Number.isNaN(end)) fail('Dates are written like 2024-12-31.');
+    const phones = Object.keys(vault.status(r).devices).filter((d) => !wanted || d === wanted).sort();
+    const list = phones.flatMap((d) => vault.entries(r, d, null)).filter((e) => (start == null || (e.taken != null && e.taken >= start)) && (end == null || (e.taken != null && e.taken < end))
+      && (!albumName || e.albums.some((a) => a.toLowerCase() === albumName.toLowerCase())));
+    const out = await vault.exportEntries(list, r, path.resolve(args[2]), { removeLocation: noLocation });
+    if (json) emit(out); else console.log(`Copied ${out.copied} (${bytes(out.bytes)}), already there ${out.skipped}, couldn't copy ${out.failed}.`);
+    process.exit(out.failed ? 1 : 0);
+  }
   const tools = locateTools(path.join(path.dirname(process.execPath), 'resources'), true);
   if (!tools.hasApple && !tools.adb) fail('The device tools were not found. Run porthop.cmd from the PortHop folder.');
   const found = [...await ios.findDevices(tools), ...await android.findDevices(tools)];
@@ -126,7 +178,7 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
     else for (const d of list) console.log(`${d.kind}\t${d.name}\t${d.id}`);
     return;
   }
-  const androidToo = ['apps', 'check'].includes(command);
+  const androidToo = ['apps', 'check', 'vault'].includes(command);
   const device = wanted ? found.find((d) => d.udid === wanted) : (found.find((d) => d.kind !== 'android') || (androidToo ? found[0] : null));
   if (!device) fail(wanted ? `No connected device has the id ${wanted}.` : 'No iPhone or iPad. Plug it in, unlock it and tap Trust.', 3);
   if (device.kind === 'android' && !androidToo) fail('Android phones are copied from the app for now; the command line copies from iPhones and iPads.');
@@ -165,6 +217,25 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
   };
   const total = (g) => g.assets.reduce((n, a) => n + Math.max(0, a.fileSize), 0);
 
+  if (command === 'vault') {
+    if (!args[0]) fail('Usage: porthop vault <drive>   (see porthop help)');
+    if (licence.status !== 'valid') fail(`The vault is part of PortHop Pro (${lic.PRICE}). Enter a key with: porthop licence <key>`, 4);
+    const items = device.kind === 'android' ? vault.itemsFromAndroid(await android.shell(vault.ANDROID_QUERY, device, tools, 180)) : vault.itemsFromCatalog(await catalog());
+    const info = device.kind === 'android' ? await android.details(device, tools) : await ios.details(device, tools);
+    const name = (info && info.name) || 'Phone';
+    let lastShown = 0;
+    const s = await vault.backup({ items, device, name, root: vault.root(path.resolve(args[0])), tools, job: new Job(),
+      onProgress: (p) => { if (!json && Date.now() - lastShown > 1000) { lastShown = Date.now(); process.stderr.write(`\rCopying ${p.done} of ${p.total}…`); } } });
+    if (s.fatal) fail(s.fatal, 3);
+    if (json) emit({ items: s.items, new: s.newItems, newFiles: s.newFiles, newBytes: s.newBytes, duplicates: s.duplicates, onlyInICloud: s.cloudOnly, deletedOnPhone: s.deletedOnPhone, errors: s.errors, snapshot: s.snapshot ? path.basename(s.snapshot) : null });
+    else {
+      if (lastShown) process.stderr.write('\r');
+      console.log(`${name}: ${vault.line(s)}${s.cloudOnly ? ` · ${s.cloudOnly} only in iCloud` : ''}${s.deletedOnPhone ? ` · ${s.deletedOnPhone} deleted on the phone, kept` : ''}`);
+      for (const e of s.errors.slice(0, 20)) console.log(`  ${e}`);
+    }
+    process.exit(s.errors.length ? 1 : 0);
+  }
+
   if (command === 'groups') {
     const cat = await catalog();
     const groups = [...cat.smart.filter((g) => g.assets.length || g.id === 'smart_hidden'), ...cat.user, ...(cat.people || [])];
@@ -175,7 +246,7 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
   if (command === 'copy') {
     if (args.length < 2) fail('Usage: porthop copy <group> <folder>   (see porthop help)');
     const options = { skipExisting: true, subfolder: 'flat', setDates: !flag('--no-dates'), convertHEIC: flag('--heic-to-jpeg'), editedVersions: flag('--edited'),
-      includeLiveVideo: flag('--live'), useOriginalNames: flag('--original-names'), removeLocation: flag('--no-location'), saveReport: !flag('--no-report') };
+      includeLiveVideo: flag('--live'), useOriginalNames: flag('--original-names'), removeLocation: flag('--no-location'), saveReport: !flag('--no-report') && licence.status === 'valid' };   // copy reports are part of Pro
     const pattern = option('--pattern'), names = option('--names');
     if (pattern) { options.subfolder = 'custom'; options.folderPattern = pattern; }
     if (names) options.namePattern = names;

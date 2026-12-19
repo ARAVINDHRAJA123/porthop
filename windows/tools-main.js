@@ -18,6 +18,7 @@ const { exportAssets } = require('./core/exporter');
 
 module.exports = function phoneTools(ctx) {
   const { S, send, push, startJob, endJob, working, isAndroid, backupFolder, tempRoot, jobs } = ctx;
+  const isPro = () => (ctx.isPro ? ctx.isPro() : true);
   const tools = () => ctx.tools();
   const settings = () => ctx.settings();
   const peer = () => S.devices.find((d) => d.kind === 'android' && !d.unauthorized && (!S.device || d.udid !== S.device.udid)) || null;
@@ -163,7 +164,7 @@ module.exports = function phoneTools(ctx) {
         } finally { o.reader.close(); }
       },
       'spy:save': async () => (lastSpy ? savePage(spyware.html(lastSpy.report, lastSpy.device, lastSpy.source), `Spyware check ${safe(lastSpy.device)}.pdf`) : null),
-      'report:phone': async () => (S.details ? savePage(report.phoneReport(S.details, isAndroid()), `${safe(S.details.name)} report.pdf`) : null),
+      'report:phone': async () => (S.details ? savePage(report.phoneReport(S.details, isAndroid()) + (ctx.tuneReport ? ctx.tuneReport() : ''), `${safe(S.details.name)} report.pdf`) : null),
 
       // Apps
       'apps:list': async () => (S.device ? apps.list(S.device, tools()) : null),
@@ -262,6 +263,7 @@ module.exports = function phoneTools(ctx) {
       },
       'screen:key': async (code) => { if (isAndroid() && [3, 4, 187].includes(Number(code))) await android.shell(`input keyevent ${Number(code)}`, S.device, tools()); },
       'screen:save': ({ data, ext }) => {
+        if (!isPro()) return null;   // screen recording is part of PortHop Pro (the live view and screenshots are free)
         const dir = path.join(app.getPath('videos'), 'PortHop');
         fs.mkdirSync(dir, { recursive: true });
         const out = path.join(dir, `Screen Recording ${stamp()}.${ext === 'mp4' ? 'mp4' : 'webm'}`);

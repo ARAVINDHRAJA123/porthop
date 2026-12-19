@@ -67,6 +67,8 @@ struct PhotoAsset: Identifiable, Hashable {
     /// When exporting the edited version: where the rendered file is on the device, and its size.
     var renderPath: String? = nil
     var renderSize: Int64 = 0
+    /// When Photos last changed this item (seconds since 2001; 0 when the database doesn't say). Part of its Vault key.
+    var modified: Double = 0
 
     static func == (a: PhotoAsset, b: PhotoAsset) -> Bool { a.id == b.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -106,7 +108,7 @@ struct PhotoAsset: Identifiable, Hashable {
                            fileSize: size, width: width, height: height, duration: duration, isHidden: isHidden, isFavorite: isFavorite,
                            isTrashed: isTrashed, isVideo: isVideo, isScreenshot: isScreenshot, isSelfie: isSelfie, isLivePhoto: isLivePhoto,
                            dateCreated: dateCreated, dateText: dateText, searchKey: searchKey)
-        a.isEdited = true; a.isCloudOnly = isCloudOnly; a.renderPath = path; a.renderSize = size
+        a.isEdited = true; a.isCloudOnly = isCloudOnly; a.renderPath = path; a.renderSize = size; a.modified = modified
         return a
     }
 }

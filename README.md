@@ -91,6 +91,76 @@ Tested against a simulated phone only; not yet verified on a real Android device
 
 Password-protected (encrypted) backups are supported: the app asks for the backup password, uses it in memory only and never saves it. Decrypted working copies go to a temporary folder that is removed when the app quits. Apple only puts the call log in encrypted backups, so Call Log is empty for plain ones. Photos and attachments inside conversations are shown as a placeholder. Tested against a simulated backup with invented data only; not yet verified on a real one.
 
+## Vault
+
+**Vault** (device menu, or ⋯ ▸ *Vault…*) keeps every photo and video from your phones on an external drive, like Time Machine for your camera roll. Choose the drive once; each *Back Up Now* (or each plug-in, with *Back up … by itself when plugged in*) copies only what the vault doesn't have yet.
+
+- **Each file once:** files are stored in `PortHop Vault/objects`, named by their SHA-256. A photo that is already there, from another phone, a re-download or a copy under another name, is never stored twice. Items the vault already knows are recognised before anything is copied (by the phone's own ID, name, size and change date), so a second backup of the same phone copies nothing.
+- **Snapshots:** every backup is a dated snapshot listing what was on the phone then. Photos you delete on the phone stay in the vault, marked *deleted on the phone*.
+- **Originals, exactly:** iPhone originals are kept as they are on the phone, with the rendered edit of an edited photo and the video of a Live Photo beside them; slo-mo and cinematic videos are kept as recorded. HEIC stays HEIC. Android phones' photos and videos (from the phone's media index, including WhatsApp and screenshots) go into the same vault.
+- **Browse in Finder:** on an APFS drive, `PortHop Vault/Browse/<phone>/<year>/<month>` shows everything as normal files that take no extra space (APFS clones). *In the Browse folder, show HEIC photos as JPEG* makes JPEG copies there instead (these do take space); the vault keeps the originals. exFAT drives, and Windows, can't clone files, so there you browse the vault in PortHop itself; PortHop never formats a drive.
+- **Look back and restore:** pick a snapshot (or *Everything kept*) to see its photos by month, then copy any of them, or a whole stretch, out to a folder in year and month folders. Nothing is overwritten, and *Remove location* wipes the GPS position from the copies only.
+- **Check the Vault:** re-reads 2% of all files plus every file in each phone's latest snapshot and reports any that changed or went missing.
+- **Crash-safe:** files arrive in `tmp/` and move into the vault only once complete and hashed; a stopped or interrupted backup leaves nothing half-written, and the next run carries on.
+- **One drive, both computers:** the Mac and Windows apps write the same layout, so a vault started on one continues on the other.
+
+Putting photos back on the phone is not supported: iOS doesn't let a computer return photos to the Photos library as they were. Copy them out to a folder instead, then import them however you like.
+
+## Android tune-up
+
+**Tune-up** (device menu, Android phones) makes budget phones feel quicker without rooting them, and can always be undone.
+
+1. **Measure:** PortHop scrolls the home screen and Settings ten times each and reads how many frames were late (`dumpsys gfxinfo`), then free memory, running programs, and battery level and temperature. It takes about a minute; don't touch the phone.
+2. **Choose:** a brand profile (`profiles/*.json`; Xiaomi, Redmi and POCO with HyperOS or MIUI for now) lists preinstalled ad, analytics and extra apps, plus shorter animations. Nothing changes until you choose *Switch Off*. Every entry says what it is and how risky it is. Nothing on the list has been checked on a real phone yet, so nothing is ticked for you. Apps are switched off for your user (`pm disable-user`), or, if you tick it, removed for your user only (`pm uninstall -k --user 0`). Nothing is uninstalled from the system.
+3. **Journal:** every change is written to an undo journal (`~/Library/Application Support/PortHop/tuneups/<phone>/`, on Windows `%LOCALAPPDATA%\PortHop\tuneups\<phone>\`) before it is made. *Undo All* puts everything back, newest change first.
+4. **Measure again:** the before-and-after appears on the screen and in the phone report (*Save Phone Report…*) as a *Tune-up report*.
+
+PortHop never touches the system interface, phone calls, Google Play services or the Play Store, package installers, Settings, security and permission apps, or the launcher and keyboard you're using, whatever a profile says. It refuses to switch anything off below 30% battery. Ad switches that only the phone's own settings can change are listed as a checklist. On Xiaomi phones, measuring needs *USB debugging (Security settings)* in Developer options (it needs a Mi account); PortHop says so when it's off.
+
+## PortHop Pro
+
+Everything about safety and your own data stays free: copying, albums and search, the spyware check, the phone report, browsing, checking and restoring a vault, measuring a phone, and undoing a tune-up. **PortHop Pro** adds:
+
+- backing up into the Vault;
+- switching apps off in the tune-up;
+- saved hops that run by themselves when the phone is plugged in;
+- saving chats as web pages and PDF;
+- screen recording (the live view and screenshots stay free);
+- copy reports.
+
+Pro costs ₹999 in India or US$19 elsewhere, paid once, with a year of updates: Pro stays on in every version released in that year, and earlier versions keep it after. Keys are checked offline against a public key built into the app, so nothing is sent anywhere, and one key is for up to two of your computers. Enter a key on ⋯ ▸ *PortHop Pro…*, or with `porthop licence <key>`. The store isn't open yet; this section will link to it when it is.
+
+PortHop is open source (MIT): Pro pays for signed builds, updates and support, and the licence check isn't copy protection.
+
+## Not tested yet
+
+PortHop has been tried on real hardware only with an iPhone 15 Pro Max on iOS 27.2, connected to an Apple Silicon Mac with macOS 27.2: copying photos and videos, and reading the library. Everything below has run only against the simulated phones in `Tests/`:
+
+- **Phones:**
+  - every other iPhone, and every iPad;
+  - iOS versions other than 27.2;
+  - every Android phone and Android version, including Xiaomi, Redmi and POCO phones with HyperOS or MIUI, which the tune-up profile is for.
+- **Computers:**
+  - Intel Macs;
+  - macOS 13, 14, 15 and 26;
+  - Windows 10 and Windows 11 on a real PC (the Windows app was built and tested on a Mac).
+- **Features:**
+  - the Vault, including the APFS Browse folder and exFAT drives;
+  - the tune-up;
+  - PortHop Pro keys bought through a store;
+  - backups and restore;
+  - reading backups;
+  - the phone's screen;
+  - app installs;
+  - music and ringtones;
+  - removing copied items from a phone;
+  - Wi-Fi backups;
+  - updates that install themselves;
+  - the command line on Windows;
+  - the spyware check on a real phone.
+
+Each of these is listed here until someone has tried it on a real device.
+
 ## What it does not do (yet)
 
 - Live Photos export as the still image unless **Include Live Photo videos** is on.
@@ -105,7 +175,7 @@ Password-protected (encrypted) backups are supported: the app asks for the backu
 
 ## Command line
 
-`porthop` drives the same engine from Terminal, for scripts and automation: `porthop devices`, `porthop groups`, `porthop copy <group> <folder> [--pattern …] [--names …] [--heic-to-jpeg] [--edited] [--live] [--no-location] [--json]`, `porthop backup <folder>`, `porthop music <folder>`, `porthop apps`, `porthop indicators [file.stix2]` and `porthop check <backup folder>` (or `porthop check` for a connected Android phone; exit code 1 when something matches). For an encrypted backup it asks for the password without showing it, or reads the first line piped in, so the password never has to be on the command line, where other programs could see it. A copy run again copies only what's new, and the exit code says whether everything made it. On the Mac it lives at `PortHop.app/Contents/Helpers/porthop` (⋯ ▸ *Command-Line Tool…* shows how to link it into your path); on Windows it is `porthop.cmd` next to `PortHop.exe`.
+`porthop` drives the same engine from Terminal, for scripts and automation: `porthop devices`, `porthop groups`, `porthop copy <group> <folder> [--pattern …] [--names …] [--heic-to-jpeg] [--edited] [--live] [--no-location] [--json]`, `porthop backup <folder>`, `porthop music <folder>`, `porthop apps`, `porthop indicators [file.stix2]` `porthop check <backup folder>` (or `porthop check` for a connected Android phone; exit code 1 when something matches), `porthop vault <drive>` (back up the connected phone into the vault; Pro), `porthop vault status|verify <drive>`, `porthop vault export <drive> <folder> [--from 2024-01-01] [--to 2024-12-31] [--album …] [--no-location]` and `porthop licence [key]`. For an encrypted backup it asks for the password without showing it, or reads the first line piped in, so the password never has to be on the command line, where other programs could see it. A copy run again copies only what's new, and the exit code says whether everything made it. On the Mac it lives at `PortHop.app/Contents/Helpers/porthop` (⋯ ▸ *Command-Line Tool…* shows how to link it into your path); on Windows it is `porthop.cmd` next to `PortHop.exe`.
 
 ## Updates
 
@@ -135,9 +205,13 @@ PortHop is released under the MIT licence (see `LICENSE`). The bundled open-sour
 
 - `swift build` (or opening this folder in Xcode) builds and indexes the Mac app incrementally; `./build.sh` still makes the finished `PortHop.app`.
 - `Tests/golden` holds test cases shared by both editions (Ask PortHop requests, folder and file-name patterns, update versions, and small JPEG/HEIC/MOV files for location removal); `Tests/run_tests.sh` and `windows/npm test` both run them, so the Mac and Windows code can't quietly drift apart.
-- The Mac sources are split by job: `Models`, `Device`, `Catalog`, `Exporter`, `LocationScrubber`, `Thumbnails`, `Volumes`, `Backup`, `Ask`, `Updates`, `Spyware`, `ScreenStream`, `Music`, `Apps` and `Cleanup` for the engine, `Manager` plus `ManagerHops`, `ManagerDevice`, `ManagerFiles` and `ManagerTools` for app state, and one file per screen for the interface (`ToolsViews` holds the phone tools). `CLI/main.swift` is the command line. The Windows page is split the same way under `windows/renderer/` (`tools.js` for the phone tools, `h264.js` and `m4a.js` for the screen and ringtones), with `windows/tools-main.js` as its main-process side and `windows/cli.js` as its command line.
+- The Mac sources are split by job: `Models`, `Device`, `Catalog`, `Exporter`, `LocationScrubber`, `Thumbnails`, `Volumes`, `Backup`, `Ask`, `Updates`, `Spyware`, `ScreenStream`, `Music`, `Apps`, `Cleanup`, `Vault`, `TuneUp` and `Licence` for the engine (`ManagerPro` and `ProViews` drive the Vault, the tune-up and PortHop Pro), `Manager` plus `ManagerHops`, `ManagerDevice`, `ManagerFiles` and `ManagerTools` for app state, and one file per screen for the interface (`ToolsViews` holds the phone tools). `CLI/main.swift` is the command line. The Windows page is split the same way under `windows/renderer/` (`tools.js` for the phone tools, `h264.js` and `m4a.js` for the screen and ringtones), with `windows/tools-main.js` and `windows/pro-main.js` as its main-process side (`renderer/pro.js` for the Vault, the tune-up and Pro; `core/vault.js`, `core/tuneup.js` and `core/licence.js` for their engines) and `windows/cli.js` as its command line. Brand profiles for the tune-up are in `profiles/`, shared by both apps.
 - `Helpers/applist.c` is PortHop's own small iPhone helper (MIT): the app list, installing and removing apps, and the Wi-Fi setting. Both `build_tools.py` and `windows/fetch-tools.py` compile it.
 
 ## Publishing a release
 
-`python3 make_release.py` builds everything into `release/`: the Mac app, the Windows app (and its installer, when one was built on Windows), `PortHop-<version>-sources.zip`, and a `.sig` file for each app download. Upload them all to the same GitHub release: the apps install an update only when its signature matches. The signing key's private half is kept in `~/.porthop-release/update-signing-key.pem` (back it up; without it no update can be signed), the public half is `update-key.pub` in this folder, which the builds put into the apps; `python3 make_release.py --key-only` creates it. The GPL and LGPL licences of the bundled tools require their source to be offered from the same place as the apps, and the sources zip is that offer: PortHop's own code plus the exact source of every bundled tool and library.
+`python3 make_release.py` builds everything into `release/`: the Mac app (as a zip, which updates use, and as a disk image for first installs), the Windows app (and its installer, when one was built on Windows), `PortHop-<version>-sources.zip`, and a `.sig` file for each app download. Upload them all to the same GitHub release: the apps install an update only when its signature matches. The signing key's private half is kept in `~/.porthop-release/update-signing-key.pem` (back it up; without it no update can be signed), the public half is `update-key.pub` in this folder, which the builds put into the apps; `python3 make_release.py --key-only` creates it. The GPL and LGPL licences of the bundled tools require their source to be offered from the same place as the apps, and the sources zip is that offer: PortHop's own code plus the exact source of every bundled tool and library.
+
+PortHop Pro licence keys are made with `python3 make_licence.py <buyer's email>` (a year of updates from today, or `--until 2028-01-31`). The signing key is kept in `~/.porthop-release/licence-signing-key.pem`; back it up with the update-signing key. The public half is `licence-key.pub` in this folder, which the builds put into the apps. Pricing, payment providers and signing costs are in `docs/PRO_PLAN.md`; help for USB and Trust problems is in `docs/FAQ.md`.
+
+iPhone, iPad and Mac are trademarks of Apple Inc., and Android is a trademark of Google LLC. PortHop works with these devices; it is not made, sponsored or endorsed by Apple or Google.

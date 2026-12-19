@@ -14,7 +14,7 @@ struct RootView: View {
         ZStack(alignment: .top) {
             ShoreBackground()
             ZStack {
-                if !m.isReady {
+                if !m.isReady && !m.standalonePage {
                     StatusView(m: m).transition(.opacity)
                 } else {
                     route
@@ -35,7 +35,7 @@ struct RootView: View {
         .animation(.easeOut(duration: 0.15), value: askFocused)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                if m.isReady && (m.selection ?? "nav_home") != "nav_home" {
+                if (m.isReady || m.standalonePage) && (m.selection ?? "nav_home") != "nav_home" {
                     Button { m.selection = "nav_home" } label: { Label("Shores", systemImage: "chevron.left") }
                         .help("Back to Shores (⌘[)")
                         .keyboardShortcut("[", modifiers: .command)
@@ -85,6 +85,12 @@ struct RootView: View {
             MusicView(m: m)
         } else if s == "nav_check" {
             SpywareView(m: m)
+        } else if s == "nav_vault" {
+            VaultView(m: m)
+        } else if s == "nav_tuneup" {
+            TuneUpView(m: m)
+        } else if s == "nav_pro" {
+            ProView(m: m)
         } else if s.hasPrefix("bk:") {
             BackupDataView(m: m)
         } else if s == "nav_files" || s.hasPrefix("app:") {

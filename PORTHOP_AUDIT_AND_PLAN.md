@@ -386,3 +386,73 @@ tests and the documentation.
 - **Intel Macs:** the universal build has not run on an Intel Mac yet. The Mac it was built on has no Rosetta, so only the Apple Silicon half was run.
 - **Not offered on Windows:** removing copied items from an iPhone, and earlier-version snapshots (NTFS has no clones).
 - **Update-signing key:** back up `~/.porthop-release/update-signing-key.pem`. Without it, no future update can be signed.
+
+## 10. PH-1 to PH-3: Vault, Android Tune-up and PortHop Pro (December 2026)
+
+Built from the "next ideas" brief of 10 December 2026, on both apps, with fake-device tests. Nothing here has been
+tried on a real phone. The README's "Not tested yet" list names every phone, system and feature still to check.
+
+### Where the brief and the code differ
+
+| Brief | Code | What was done |
+| :--- | :--- | :--- |
+| "Ask PortHop" is the only LLM part | Ask PortHop has no language model: it is a fixed rule parser (`Sources/Ask.swift`, `windows/renderer/ask-parse.js`) | Nothing to change. Both apps are fully deterministic. It now also understands "vault" and "tune up". |
+| Progress through the Beacon protocol (`BEACON_PROGRESS`) | There is no Beacon protocol in PortHop | Progress uses each app's own channels: published state on the Mac, and the `vault:progress` and `tune:progress` events on Windows. |
+| BLAKE3 hashes | Neither Swift's standard library nor Node has BLAKE3; both have hardware-fast SHA-256 (CryptoKit, Node crypto) | SHA-256. Adding BLAKE3 would have meant a hand-written or third-party hash in two languages. Objects are `objects/ab/cd/<sha256>.<ext>`. |
+| The Vault is "a new kind of saved hop" | Saved hops copy one group to a folder | The Vault has its own screen, with a per-phone "back up by itself when plugged in" switch that runs in the same plug-in sequence as auto hops (hops, then the vault, then the daily backup). |
+| Location stripped or kept per the GPS option | — | The vault always keeps originals bit for bit: stripping would change the hash and break de-duplication across phones. *Remove location* applies when copying out of the vault. |
+| Profiles as YAML | Both apps already parse JSON natively | Profiles are JSON (`profiles/xiaomi_hyperos.json`), shared by both apps. |
+| "Start with only safe items verified on a real phone" | Nothing has been tried on a real phone | Every item has `verified: false`, so nothing is pre-ticked. An item is ticked by default only when it is `risk: safe` and `verified: true`. |
+| Journal in `~/Library/Application Support/PortHop/tuneups/<serial>/<date>.json` | — | As written on the Mac. Windows uses `%LOCALAPPDATA%\PortHop\tuneups\…`, the folder PortHop already uses there. |
+| CSV reports in Pro | "CSV reports" could mean copy reports or saving lists as spreadsheets | The copy report (`PortHop Reports/*.csv`) is Pro. Saving contacts, messages and other lists from a backup as CSV stays free: that's getting your own data out. |
+| Restoring and verifying a vault | — | Never paywalled: checking a vault and copying out of it are free, and so are measuring a phone and undoing a tune-up. |
+| Server signs licences | — | No server: `make_licence.py` signs keys offline. The signing key is in `~/.porthop-release`. |
+
+### Files
+
+| Area | Mac | Windows | Shared |
+| :--- | :--- | :--- | :--- |
+| Vault engine | `Sources/Vault.swift` | `windows/core/vault.js` | same layout, index and snapshot format |
+| Tune-up engine | `Sources/TuneUp.swift` | `windows/core/tuneup.js` | `profiles/*.json` and the journal format |
+| Licences | `Sources/Licence.swift` | `windows/core/licence.js` | `licence-key.pub`, `make_licence.py` |
+| App side | `Sources/ManagerPro.swift`, `Sources/ProViews.swift` | `windows/pro-main.js`, `windows/renderer/pro.js` | |
+| Command line | `porthop vault`, `vault status / verify / export`, `porthop licence` | the same in `porthop.cmd` | |
+| Docs | | | `docs/FAQ.md`, `docs/PRO_PLAN.md`, README sections |
+
+The release script also makes `PortHop-<version>-mac.dmg` for first installs. Version 2.3 (Mac build 6, Windows 2.3.0),
+not released.
+
+### Tests (fake devices, both suites)
+
+- **Vault:**
+  - The simulated iPhone has 51 items: Live Photos, an edited photo with its render, an edit whose render is missing, an iCloud-only item, and the same photo saved under two names.
+  - First backup: 57 files stored as 56 objects, the iCloud-only item reported.
+  - Second backup: nothing copied.
+  - A photo deleted on the phone is kept and marked.
+  - The APFS Browse view is made of clones (Mac). A drive without clones gets no Browse folder.
+  - A crash after 10 files, plus a planted half-written file, leaves a vault whose next run finishes cleanly and passes a full check.
+  - Verify reports a damaged file.
+  - Export by date copies, and a second export copies nothing.
+  - An Android phone holding the same photo joins the vault without storing it twice.
+  - **Cross-app:** the Windows engine continues the vault the Mac engine wrote, copies nothing, and writes a snapshot identical to the Mac's (`windows/test/vault-compat.js`, run by `Tests/run_tests.sh`).
+- **Tune-up:**
+  - On a simulated Xiaomi phone (the fake adb keeps the packages switched off and the settings in a state file): measure before, switch off 10 things (including one "remove for this user" and the three animation settings), measure after, then undo all. The phone's state matches the start exactly.
+  - Protected apps are never touched; the fake adb logs every command.
+  - Below 30% battery the tune-up refuses.
+  - Xiaomi's blocked input is explained.
+- **Licences:** shared cases (`Tests/golden/licence`) cover a valid key, one with spaces and line breaks, a year of updates that ended, another edition, another signing key, a key edited after signing, one cut short, and junk.
+- **Command line:** `porthop vault` needs Pro; a key unlocks it; then status, verify and export work.
+- **Ask PortHop:** two new shared cases.
+
+### Still open
+
+- **Real devices:** the Vault on a real iPhone and Android phone, with an APFS and an exFAT drive; the tune-up on your
+  Xiaomi phones. Set `verified: true` only for profile items checked there.
+- **Store:**
+  - the Razorpay and Paddle checkouts;
+  - a webhook or manual step that runs `make_licence.py`;
+  - the link from the README's PortHop Pro section.
+- **Signed builds:** Apple Developer ID and notarization (DMG included), and a Windows OV certificate. Costs are in
+  `docs/PRO_PLAN.md`.
+- **Restoring to a phone** is deliberately left out (iOS can't take photos back into the Photos library as they were).
+- **Encryption at rest** for the vault is left for later, as the brief planned.

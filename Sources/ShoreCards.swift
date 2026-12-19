@@ -409,7 +409,8 @@ struct PresetRow: View {
         .onHover { hover = $0 }
         .contextMenu {
             Button("Hop Now") { m.runPreset(preset) }.disabled(!ready)
-            Toggle("Run by Itself When Plugged In", isOn: Binding(get: { preset.auto }, set: { m.setAuto(preset, $0) }))
+            Toggle(m.isPro ? "Run by Itself When Plugged In" : "Run by Itself When Plugged In (Pro)", isOn: Binding(get: { preset.auto && m.isPro }, set: { m.setAuto(preset, $0) }))
+                .disabled(!m.isPro)
             Button("Show Folder in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: preset.destination)]) }
             Divider()
             Button("Remove This Hop", role: .destructive) { m.deletePreset(preset) }

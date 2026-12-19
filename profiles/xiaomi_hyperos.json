@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "id": "xiaomi_hyperos",
+  "name": "Xiaomi, Redmi and POCO (HyperOS and MIUI)",
+  "match": { "manufacturer": ["xiaomi", "redmi", "poco"] },
+  "about": "PortHop's own short list of Xiaomi's preinstalled ad, analytics and extra apps. Every change is a switch-off for your user only, written to the undo journal first, and undone with one click. Nothing on the list has been tried on a real phone by PortHop yet, so nothing is ticked for you; once an item has been checked on a real phone, its \"verified\" becomes true.",
+  "items": [
+    { "id": "msa", "package": "com.miui.msa.global", "what": "MIUI System Ads (MSA): the service that puts ads in Xiaomi's own apps.", "risk": "safe", "verified": false, "action": "disable" },
+    { "id": "analytics", "package": "com.miui.analytics", "what": "MIUI Analytics: sends usage statistics to Xiaomi.", "risk": "safe", "verified": false, "action": "disable" },
+    { "id": "glance", "package": "com.miui.android.fashiongallery", "what": "Wallpaper carousel (Glance): lock-screen wallpapers that carry sponsored stories.", "risk": "safe", "verified": false, "action": "disable" },
+    { "id": "fb-appmanager", "package": "com.facebook.appmanager", "what": "Facebook App Manager: preinstalled updater for Facebook's apps.", "risk": "safe", "verified": false, "action": "disable" },
+    { "id": "fb-services", "package": "com.facebook.services", "what": "Facebook Services: preinstalled background service.", "risk": "safe", "verified": false, "action": "disable" },
+    { "id": "fb-system", "package": "com.facebook.system", "what": "Facebook App Installer: installs Facebook's apps by itself.", "risk": "safe", "verified": false, "action": "disable" },
+    { "id": "netflix-activation", "package": "com.netflix.partner.activation", "what": "Netflix partner activation: a preinstalled sign-up helper.", "risk": "safe", "verified": false, "action": "disable" },
+    { "id": "games", "package": "com.xiaomi.glgm", "what": "Xiaomi Games: a game store with promotions.", "risk": "safe", "verified": false, "action": "disable" },
+    { "id": "feedback", "package": "com.miui.bugreport", "what": "Feedback: Xiaomi's bug-report app.", "risk": "safe", "verified": false, "action": "disable" },
+    { "id": "quick-apps", "package": "com.miui.hybrid", "what": "Quick apps: mini apps that can show notifications and offers.", "risk": "caution", "verified": false, "action": "disable" },
+    { "id": "daemon", "package": "com.miui.daemon", "what": "MIUI daemon: collects device and usage information in the background.", "risk": "caution", "verified": false, "action": "disable" },
+    { "id": "getapps", "package": "com.xiaomi.mipicks", "what": "GetApps: Xiaomi's app store and app suggestions. Some Xiaomi apps update through it.", "risk": "caution", "verified": false, "action": "disable" },
+    { "id": "app-vault", "package": "com.mi.globalminusscreen", "what": "App vault: the panel to the left of the home screen.", "risk": "caution", "verified": false, "action": "disable" },
+    { "id": "browser", "package": "com.mi.globalbrowser", "what": "Mi Browser. Only if you use another browser.", "risk": "caution", "verified": false, "action": "disable" },
+    { "id": "yellow-pages", "package": "com.miui.yellowpage", "what": "Yellow pages: caller and business look-ups.", "risk": "caution", "verified": false, "action": "disable" },
+    { "id": "mi-video", "package": "com.miui.videoplayer", "what": "Mi Video. Only if you play videos in another app.", "risk": "caution", "verified": false, "action": "disable" },
+    { "id": "mi-music", "package": "com.miui.player", "what": "Mi Music. Only if you play music in another app.", "risk": "caution", "verified": false, "action": "disable" },
+    { "id": "animations", "action": "animation", "value": "0.5", "what": "Animations at half length (window, transition and animator scales), which makes the phone feel quicker.", "risk": "safe", "verified": false }
+  ],
+  "adSwitches": [
+    "Settings › Passwords & security › Authorization & revocation: turn off \"msa\".",
+    "Security app › Settings (top right) › Receive recommendations: off.",
+    "File Manager › Settings › About › Recommendations: off.",
+    "Music, Video, Themes and Downloads apps › Settings › Receive recommendations (or Online content): off.",
+    "Settings › Notifications & status bar › App notifications: turn off notifications from apps you don't use.",
+    "Settings › Additional settings › Ad services › Personalised ad recommendations: off."
+  ]
+}

@@ -126,6 +126,8 @@ final class DeviceManager: ObservableObject {
     var isReady: Bool { phase == .ready }
     var isIPad: Bool { details.productType.hasPrefix("iPad") }
     var isAndroid: Bool { device?.isAndroid == true }
+    /// Pages that work with no phone connected: the vault and PortHop Pro.
+    var standalonePage: Bool { ["nav_vault", "nav_pro"].contains(selection ?? "") }
     var deviceKind: String { isAndroid ? "Android device" : (isIPad ? "iPad" : "iPhone") }
     var osName: String { isAndroid ? "Android" : (isIPad ? "iPadOS" : "iOS") }
     var canPower: Bool { isAndroid ? tools?.adb != nil : tools?.diagnostics != nil }
@@ -217,6 +219,7 @@ final class DeviceManager: ObservableObject {
 
     func start() {
         BackupReader.purgeTemp()
+        refreshLicence()
         connect(silent: false)
         checkForUpdatesIfDue()
         startWiFiBackupWatch()
@@ -270,7 +273,7 @@ final class DeviceManager: ObservableObject {
         androidAlbums = []
         device = nil
         smartAlbums = []; userAlbums = []; peopleAlbums = []; catalogWarnings = []; apps = []
-        if newPhase == .noDevice { autoRanFor = nil; autoBackupRanFor = nil; autoQueue = [] }
+        if newPhase == .noDevice { autoRanFor = nil; autoBackupRanFor = nil; vaultAutoRanFor = nil; autoQueue = [] }
         selectedIDs.removeAll()
         afcEntries = []; afcPath = "/"; afcGeneration += 1
         previewAsset = nil
@@ -317,8 +320,9 @@ final class DeviceManager: ObservableObject {
                     self.selectedIDs.removeAll()
                     self.refilter()
                     self.restartingSince = nil; self.phase = .ready
-                    if !["nav_home", "nav_device"].contains(self.selection ?? "") { self.selection = "nav_home" }
+                    if !["nav_home", "nav_device", "nav_vault", "nav_pro"].contains(self.selection ?? "") { self.selection = "nav_home" }
                     self.runLaunchAction()
+                    self.runAutoVaultIfDue()
                 }
                 let albums = Android.mediaAlbums(device, tools: tools)
                 await MainActor.run { if self.device?.udid == device.udid { self.androidAlbums = albums } }
@@ -525,6 +529,7 @@ final class DeviceManager: ObservableObject {
         p.total = assets.count
         progress = p
         var opts = override ?? options
+        if !isPro { opts.saveReport = false }   // copy reports are part of PortHop Pro
         opts.albumName = albumName ?? currentAlbum?.title ?? ""
         opts.deviceName = deviceName
         let auto = autoHopRunning
@@ -616,4 +621,30 @@ final class DeviceManager: ObservableObject {
     /// When each iPhone was last tried over Wi-Fi, so a backup that can't finish isn't retried every ten minutes.
     var wifiTried: [String: Date] = [:]
     @Published var updateStatus = ""
+
+    // PortHop Pro, the Vault and the Android tune-up
+    @Published var licence: Licence.Check = .none
+    @Published var vaultPlace: URL? = UserDefaults.standard.string(forKey: "vaultPlace").map { URL(fileURLWithPath: $0) }
+    @Published var vaultStatus = Vault.Status()
+    @Published var vaultBusy = false { didSet { updateAwake() } }
+    @Published var vaultProgress = Vault.Progress()
+    @Published var vaultMessage = ""
+    @Published var vaultMessageIsError = false
+    @Published var vaultDevice: String?
+    @Published var vaultSnapshot: String?
+    @Published var vaultEntries: [Vault.Entry] = []
+    var vaultJob: ExportJob?
+    var vaultAutoRanFor: String?
+    @Published var tuneState: TuneUp.PhoneState?
+    @Published var tuneProfile: TuneUp.Profile?
+    @Published var tuneCandidates: [TuneUp.Candidate] = []
+    @Published var tuneBefore: TuneUp.Measurement?
+    @Published var tuneAfter: TuneUp.Measurement?
+    @Published var tuneJournal: TuneUp.Journal?
+    @Published var tuneOutstanding = 0
+    @Published var tuneBusy = false
+    @Published var tuneMessage = ""
+    @Published var tuneMessageIsError = false
+    /// The last problem PortHop reported, for "Copy Diagnostics".
+    var lastError = ""
 }

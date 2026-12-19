@@ -5,13 +5,15 @@
 
 function drawMain(force) {
   const s = state;
-  const key = s.phase === 'ready' ? `ready:${selection}:${s.device.udid}` : `${s.phase}:${s.message}`;
+  const key = ['nav_vault', 'nav_pro'].includes(selection) ? `${selection}:${s.device ? s.device.udid : ''}:${s.pro}` : s.phase === 'ready' ? `ready:${selection}:${s.device.udid}` : `${s.phase}:${s.message}`;
   if (!force && key === drawnKey) {
     // Shores is redrawn only when what it shows changed, so drags, menus and thumbnails are not interrupted.
     if (s.phase === 'ready' && selection === 'nav_home' && shoresSig() !== lastShoresSig) { lastShoresSig = shoresSig(); show(shoresView()); }
     return;
   }
   drawnKey = key;
+  if (selection === 'nav_vault') return show(vaultView());   // these two work with no phone connected
+  if (selection === 'nav_pro') return show(proView());
   if (s.phase !== 'ready') return show(statusView());
   if (selection === 'nav_home') { lastShoresSig = shoresSig(); return show(shoresView()); }
   if (selection === 'nav_device') return show(deviceView());
@@ -20,6 +22,7 @@ function drawMain(force) {
   if (selection === 'nav_apps') return show(appsView());
   if (selection === 'nav_music' && !isAndroid()) return show(musicView());
   if (selection === 'nav_check') return show(spywareView());
+  if (selection === 'nav_tuneup' && isAndroid()) return show(tuneView());
   if (selection === 'nav_files' || selection.startsWith('app:')) return show(filesView());
   if (selection.startsWith('bk:')) return show(dataView(selection.slice(3)));
   if ([...s.smart, ...s.user].some((a) => a.id === selection)) return show(albumView());

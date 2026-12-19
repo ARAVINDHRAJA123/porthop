@@ -9,7 +9,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 # Apple Silicon and for Intel at the same time, then the two halves are joined into one program that runs on both.
 # (The halves are named app-* and cli-*: "PortHop" and "porthop" are the same name on a case-insensitive disk.)
 CLI_SOURCES=(Sources/Models.swift Sources/Device.swift Sources/Catalog.swift Sources/Exporter.swift Sources/Backup.swift Sources/Android.swift
-  Sources/LocationScrubber.swift Sources/Spyware.swift Sources/BackupReader.swift Sources/BackupCrypto.swift Sources/Apps.swift Sources/Music.swift CLI/main.swift)
+  Sources/LocationScrubber.swift Sources/Spyware.swift Sources/BackupReader.swift Sources/BackupCrypto.swift Sources/Apps.swift Sources/Music.swift
+  Sources/Vault.swift Sources/TuneUp.swift Sources/Licence.swift CLI/main.swift)
 compile() {
   swiftc -swift-version 5 -O -target "$1-apple-macos13.0" -parse-as-library Sources/*.swift -lsqlite3 -o "build/swift/app-$1"
   swiftc -swift-version 5 -O -target "$1-apple-macos13.0" "${CLI_SOURCES[@]}" -lsqlite3 -o "build/swift/cli-$1"
@@ -23,6 +24,11 @@ if cmp -s "$APP/Contents/MacOS/PortHop" "$APP/Contents/Helpers/porthop"; then ec
 cp Info.plist "$APP/Contents/Info.plist"
 # The public half of the update-signing key (made by make_release.py): installs check every download against it.
 if [ -f update-key.pub ]; then plutil -replace PortHopUpdateKey -string "$(tr -d '[:space:]' < update-key.pub)" "$APP/Contents/Info.plist"; fi
+# PortHop Pro: the licence key's public half (made by make_licence.py), and the build date its year of updates is checked against.
+if [ -f licence-key.pub ]; then plutil -replace PortHopLicenceKey -string "$(tr -d '[:space:]' < licence-key.pub)" "$APP/Contents/Info.plist"; fi
+plutil -replace PortHopBuildDate -string "$(date -u +%Y-%m-%d)" "$APP/Contents/Info.plist"
+# The tune-up's brand profiles.
+mkdir -p "$APP/Contents/Resources/profiles" && cp profiles/*.json "$APP/Contents/Resources/profiles/"
 if [ ! -f AppIcon.icns ]; then Icon/make_icons.sh; fi
 cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # The iPhone tools are built from the official source for macOS 13 and later (cached after the first run).

@@ -24,7 +24,7 @@ function screenView() {
   const status = h('div', { class: 'screen-status' }, h('div', { class: 'spinner' }), h('div', {}, 'Waiting for the phone’s screen… unlock it if it is locked.'));
   const wrap = h('div', { class: 'screen-wrap' }, canvas, status);
   const note = h('div', { class: 'dim', style: 'min-height:20px' });
-  const recordBtn = h('button', { class: 'btn primary', disabled: true }, icon('record'), 'Record');
+  const recordBtn = h('button', { class: 'btn primary', disabled: true, title: state.pro ? 'Records the phone\'s screen to a movie' : 'Screen recording is part of PortHop Pro; the live view and screenshots are free' }, icon('record'), state.pro ? 'Record' : 'Record (Pro)');
   const shotBtn = h('button', { class: 'btn', disabled: true }, icon('camera'), 'Screenshot');
   const parser = new AnnexB();
   let decoder = null, codec = '', size = null, recorder = null, recordStart = 0, timer = null;
@@ -38,7 +38,7 @@ function screenView() {
   };
   const resize = new ResizeObserver(fit);
   resize.observe(wrap);
-  const setLive = () => { status.classList.add('hidden'); recordBtn.disabled = false; shotBtn.disabled = false; };
+  const setLive = () => { status.classList.add('hidden'); recordBtn.disabled = !state.pro; shotBtn.disabled = false; };
   const configure = () => {
     if (decoder) { try { decoder.close(); } catch {} }
     codec = AnnexB.codec(parser.sps);

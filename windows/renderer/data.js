@@ -71,11 +71,11 @@ function dataView(kind) {
     const ask = async (title) => api.call('pick:folder', title);
     const chatMenu = h('button', { class: 'btn', title: 'Web pages open in any browser with the chat\'s photos and files; PDFs are ready to print or share', onclick: (e) => popover(e.currentTarget, [
       ['This chat as a web page…', 'globe', async () => { const folder = await ask('Choose where to save the page'); if (!folder) return; msg.textContent = 'Saving…';
-        const r = await api.call('data:page', { id: current.id, folder }); msg.textContent = !r || !r.page ? 'The page could not be written to that folder.' : r.attachments ? 'Saved, with its attachments that are in the backup.' : 'Saved.'; }],
+        const r = await api.call('data:page', { id: current.id, folder }); msg.textContent = r && r.error ? r.error : !r || !r.page ? 'The page could not be written to that folder.' : r.attachments ? 'Saved, with its attachments that are in the backup.' : 'Saved.'; }],
       ['This chat as a PDF…', 'pdf', async () => { const folder = await ask('Choose where to save the PDF'); if (!folder) return; msg.textContent = 'Making the PDF…';
-        const r = await api.call('data:pdf', { id: current.id, folder }); msg.textContent = r ? 'Saved as a PDF.' : 'The PDF could not be made.'; }],
+        const r = await api.call('data:pdf', { id: current.id, folder }); msg.textContent = r && r.error ? r.error : r ? 'Saved as a PDF.' : 'The PDF could not be made.'; }],
       ['Every chat as web pages…', 'chats', async () => { const folder = await ask('Choose where to save the chats'); if (!folder) return; msg.textContent = `Saving ${plural(groups.length, 'chat')}…`;
-        const r = await api.call('data:allChats', { folder }); msg.textContent = r ? `Saved ${plural(r.saved, 'chat')}.` : 'The chats could not be saved.'; }]]) }, icon('chats'), 'Save Chat As');
+        const r = await api.call('data:allChats', { folder }); msg.textContent = r && r.error ? r.error : r ? `Saved ${plural(r.saved, 'chat')}.` : 'The chats could not be saved.'; }]]) }, icon('chats'), state.pro ? 'Save Chat As' : 'Save Chat As (Pro)');
     const standard = kind === 'contacts' || kind === 'calendar' ? h('button', { class: 'btn', title: kind === 'contacts' ? 'One .vcf file that Contacts, Outlook, Gmail and Android can import' : 'One .ics file for Calendar, Outlook or Google Calendar',
       onclick: async () => { const folder = await ask('Choose where to save'); if (!folder) return; const r = await api.call('data:standard', { folder }); msg.textContent = r ? `Saved ${r.split(/[\\/]/).pop()}.` : 'Nothing to save.'; } },
       icon(kind === 'contacts' ? 'contact' : 'event'), kind === 'contacts' ? 'Save as vCard…' : 'Save as Calendar File…') : null;

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Builds everything for a public release into release/:
 
-  PortHop-<version>-mac.zip       the Mac app (Apple Silicon and Intel, macOS 13 and later)
+  PortHop-<version>-mac.zip       the Mac app (Apple Silicon and Intel, macOS 13 and later); the apps update from this
+  PortHop-<version>-mac.dmg       the same app as a disk image, for first installs (drag PortHop to Applications)
   PortHop-<version>-windows.zip   the Windows app (64-bit Windows 10 and 11)
   PortHop-<version>-setup.exe     the Windows installer, when windows/installer/Output/PortHop-Setup.exe was built (on Windows)
   PortHop-<version>-sources.zip   PortHop's own code plus the exact source of every bundled tool and library
@@ -71,6 +72,11 @@ def main():
     print("== Mac app")
     sh("./build.sh")
     sh("ditto", "-c", "-k", "--norsrc", "--noextattr", "--noqtn", "--keepParent", "PortHop.app", os.path.join(OUT, f"{name}-mac.zip"))
+    # A disk image for first installs: PortHop next to a link to Applications. Updates keep using the signed zip.
+    with tempfile.TemporaryDirectory() as tmp:
+        sh("ditto", "--norsrc", "--noextattr", "--noqtn", "PortHop.app", os.path.join(tmp, "PortHop.app"))
+        os.symlink("/Applications", os.path.join(tmp, "Applications"))
+        sh("hdiutil", "create", "-quiet", "-volname", f"PortHop {version}", "-srcfolder", tmp, "-format", "UDZO", "-ov", os.path.join(OUT, f"{name}-mac.dmg"))
 
     print("== Windows app")
     win = os.path.join(HERE, "windows")

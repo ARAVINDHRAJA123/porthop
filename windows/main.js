@@ -12,12 +12,16 @@ const net = require('node:net');
 const { exportAssets } = require('./core/exporter');
 const bk = require('./core/backup');
 const makePhoneTools = require('./tools-main');
+let proTools = null;     // PortHop Pro, the Vault and the Android tune-up (pro-main.js)
+const isPro = () => !!(proTools && proTools.isPro());
 let phoneTools = null;   // spyware check, apps, music, screen, Android hops, Wi-Fi backups, update installs (tools-main.js)
 
 // Test switches: PORTHOP_<name>, or PAE_<name> as versions before 2.1 called them.
 const env = new Proxy(process.env, { get: (e, k) => (typeof k === 'string' && k.startsWith('PORTHOP_') ? (e[k] ?? e['PAE_' + k.slice(8)]) : e[k]) });
 // Test-only switches work only when running from source, never in the packaged app.
 const TEST = !app.isPackaged;
+// Development and UI checks only: a separate settings folder, so a test run never touches the person's own settings.
+if (TEST && process.env.PORTHOP_USER_DATA) app.setPath('userData', process.env.PORTHOP_USER_DATA);
 process.on('unhandledRejection', (e) => console.error('Unhandled', e));
 let win = null;
 let tools = null;
@@ -25,7 +29,7 @@ const S = {
   phase: 'searching', message: '', devices: [], names: {}, device: null, details: null,
   smart: [], user: [], people: [], warnings: [], apps: [], busy: false, preferred: null, restartingSince: 0, restartingName: '', exportDest: null,
 };
-const jobs = { export: null, transfer: null, backup: null };
+const jobs = { export: null, transfer: null, backup: null, vault: null };
 let blocker = null;
 // Keeps the computer from sleeping while a copy, backup or restore runs.
 function startJob(kind) {
@@ -52,7 +56,7 @@ const backupFolder = () => (TEST && env.PORTHOP_BACKUP_DIR) || settings.backupFo
 // MARK: connection
 
 const isAndroid = () => S.device && S.device.kind === 'android';
-const working = () => !!(jobs.export || jobs.transfer || jobs.backup);
+const working = () => !!(jobs.export || jobs.transfer || jobs.backup || jobs.vault);
 const albums = () => [...S.smart, ...S.user, ...S.people];
 // Photo by ID, rebuilt only when a new library is loaded, so each thumbnail request is one lookup.
 let byIdFor = null, byId = new Map();
@@ -74,7 +78,7 @@ function snapshot() {
     lastHop: settings.lastHop || '', exportDest: S.exportDest || null, update: S.update || null, appleDriverMissing: !!S.appleDriverMissing, androidAlbums: isAndroid() ? (S.androidAlbums || []).slice(0, 12) : [],
     peer: (() => { const p = phoneTools && S.device && !isAndroid() ? phoneTools.peer() : null; return p ? { udid: p.udid, name: S.names[p.udid] || 'Android phone' } : null; })(),
     androidCopied: isAndroid() ? (S.androidCopied || []).length : 0, wifiBackup: !!settings.wifiBackup,
-    canInstallUpdate: !!(phoneTools && phoneTools.canInstallUpdate()),
+    canInstallUpdate: !!(phoneTools && phoneTools.canInstallUpdate()), pro: isPro(),
   };
 }
 function push() { if (win && !win.isDestroyed()) win.webContents.send('state', snapshot()); }
@@ -280,7 +284,7 @@ const handlers = {
     const p = (settings.presets || []).find((x) => x.id === id);
     if (p) { p.auto = !!on; if (on && S.device) p.deviceID = S.device.udid; saveSettings(); }
   },
-  'presets:auto': () => (settings.presets || []).filter((p) => p.auto && S.device && p.deviceID === S.device.udid && album(p.albumID)
+  'presets:auto': () => (settings.presets || []).filter((p) => isPro() && p.auto && S.device && p.deviceID === S.device.udid && album(p.albumID)
     && album(p.albumID).assets.length && fs.existsSync(path.dirname(p.dest))).map((p) => ({ ...p, title: album(p.albumID).title })),
   notify: ({ title, body }) => { if (Notification.isSupported()) new Notification({ title: String(title), body: String(body || '') }).show(); },
   'presets:delete': (id) => { settings.presets = (settings.presets || []).filter((x) => x.id !== id); saveSettings(); },
@@ -288,6 +292,7 @@ const handlers = {
   'export:start': async ({ query, ids, dest, options }) => {
     if (working() || !S.device || isAndroid()) return null;
     options = { ...options, deviceName: S.details ? S.details.name : '' };
+    if (!isPro()) options.saveReport = false;   // copy reports are part of PortHop Pro
     let assets = rowsFor(query);
     if (ids) { const set = new Set(ids); assets = assets.filter((a) => set.has(a.id)); }
     const job = startJob('export');
@@ -437,6 +442,7 @@ const handlers = {
     return { written, total: groups.length };
   },
   'data:page': async ({ id, folder }) => {
+    if (!isPro()) return { error: 'Saving chats as web pages and PDF is part of PortHop Pro.' };
     const g = data.result && data.result.groups.find((x) => x.id === id);
     if (!g || !data.reader) return null;
     const page = await data.reader.webPage(g, bk.KINDS[data.kind].title, folder);
@@ -445,6 +451,7 @@ const handlers = {
   },
   // The open chat as a paginated PDF: its web page printed by a hidden window (text stays searchable).
   'data:pdf': async ({ id, folder }) => {
+    if (!isPro()) return { error: 'Saving chats as web pages and PDF is part of PortHop Pro.' };
     const g = data.result && data.result.groups.find((x) => x.id === id);
     if (!g || !data.reader) return null;
     const temp = fs.mkdtempSync(path.join(tempRoot, 'pdf-'));
@@ -465,6 +472,7 @@ const handlers = {
   },
   // Every chat as its own web page, plus an index page linking them all.
   'data:allChats': async ({ folder }) => {
+    if (!isPro()) return { error: 'Saving chats as web pages and PDF is part of PortHop Pro.' };
     if (!data.result || !data.reader) return null;
     const title = bk.KINDS[data.kind].title, { uniquePath } = require('./core/shell');
     const root = uniquePath(path.join(folder, `${title} chats`), new Set());
@@ -682,7 +690,10 @@ app.whenReady().then(() => {
   nativeTheme.themeSource = (TEST && env.PORTHOP_APPEARANCE) || settings.appearance || 'system';
   bk.purgeTemp();
   if (WIN) { Menu.setApplicationMenu(null); app.setAppUserModelId('io.github.aravindhraja123.porthop'); }   // the ID lets notifications show
-  phoneTools = makePhoneTools({ S, send, push, startJob, endJob, working, isAndroid, backupFolder, tempRoot, jobs, rowsFor, saveSettings,
+  proTools = require('./pro-main')({ S, send, push, startJob, endJob, working, isAndroid, jobs, tempRoot, saveSettings,
+    tools: () => tools, settings: () => settings, win: () => win, test: TEST });
+  Object.assign(handlers, proTools.handlers);
+  phoneTools = makePhoneTools({ S, send, push, startJob, endJob, working, isAndroid, backupFolder, tempRoot, jobs, rowsFor, saveSettings, isPro, tuneReport: () => proTools.tuneReport(),
     tools: () => tools, settings: () => settings, win: () => win, test: TEST });
   Object.assign(handlers, phoneTools.handlers);
   for (const [name, fn] of Object.entries(handlers)) {

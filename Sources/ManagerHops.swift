@@ -97,6 +97,7 @@ extension DeviceManager {
     /// After the hops that run by themselves: a backup, when this device has none from the last 20 hours ("Back up
     /// automatically", off until turned on). iOS asks for the passcode on the device to start it.
     func runAutoBackupIfDue() {
+        if runAutoVaultIfDue() { return }   // the vault first; the backup follows when it is done
         guard UserDefaults.standard.bool(forKey: "autoBackup"), let d = device, !d.isAndroid, tools?.backup != nil,
               !backupRunning, !isExporting, autoBackupRanFor != d.udid, !uiTestBuild else { return }
         autoBackupRanFor = d.udid
@@ -110,7 +111,7 @@ extension DeviceManager {
         guard let d = device, autoRanFor != d.udid, !uiTestBuild || testEnv("AUTO_HOPS") != nil else { runAutoBackupIfDue(); return }
         autoRanFor = d.udid
         autoQueue = presets.filter { p in
-            p.auto && p.deviceID == d.udid && album(for: p)?.assets.isEmpty == false
+            isPro && p.auto && p.deviceID == d.udid && album(for: p)?.assets.isEmpty == false
                 && FileManager.default.fileExists(atPath: (p.destination as NSString).deletingLastPathComponent)
         }
         runNextAutoHop()

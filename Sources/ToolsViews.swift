@@ -231,9 +231,10 @@ struct ScreenView: View {
                         TimelineView(.periodic(from: since, by: 1)) { ctx in
                             Label("Stop " + Fmt.duration(ctx.date.timeIntervalSince(since)), systemImage: "stop.circle.fill")
                         }
-                    } else { Label("Record", systemImage: "record.circle") }
+                    } else { Label(m.isPro ? "Record" : "Record (Pro)", systemImage: "record.circle") }
                 }
-                .buttonStyle(PrimaryButtonStyle()).disabled(!model.live)
+                .buttonStyle(PrimaryButtonStyle()).disabled(!model.live || (!m.isPro && model.recordingSince == nil))
+                .help(m.isPro ? "Records the phone's screen to a movie" : "Screen recording is part of PortHop Pro; the live view and screenshots are free")
             }
             GeometryReader { geo in
                 let ratio = model.size == .zero ? 9.0 / 19.5 : model.size.width / model.size.height

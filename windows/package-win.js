@@ -14,9 +14,13 @@ const { packager } = require('@electron/packager');
   fs.mkdirSync(path.join(tools, 'licenses'), { recursive: true });
   fs.copyFileSync(path.join(__dirname, 'renderer', 'fonts', 'OFL.txt'), path.join(tools, 'licenses', 'RobotoFlex-OFL.txt'));
   fs.copyFileSync(path.join(__dirname, 'renderer', 'icons-LICENSE.txt'), path.join(tools, 'licenses', 'MaterialSymbols-LICENSE.txt'));
+  // The tune-up's brand profiles ship as resources/profiles; the build date (for PortHop Pro's year of updates) goes in build-info.json.
+  const profiles = path.join(__dirname, '..', 'profiles');
+  const buildInfo = path.join(__dirname, 'build-info.json');
+  fs.writeFileSync(buildInfo, JSON.stringify({ buildDate: new Date().toISOString().slice(0, 10) }) + '\n');
   const [out] = await packager({
     dir: __dirname, name: 'PortHop', platform: 'win32', arch: 'x64', out: path.join(__dirname, 'dist'), overwrite: true,
-    icon: path.join(__dirname, 'icon.ico'), extraResource: [tools], prune: true, asar: true,
+    icon: path.join(__dirname, 'icon.ico'), extraResource: [tools, profiles], prune: true, asar: true,
     // Whole folders and single files kept out of the app ("tools" must not also catch tools-main.js).
     ignore: [/^\/(test|dist|tools-win|tools|installer|\.msys-cache)(\/|$)/, /^\/(fetch-tools\.py|package-win\.js|README\.md|\.gitignore)$/],
     appCopyright: 'Bundled device tools are open source; see resources/tools/licenses.',
@@ -31,6 +35,11 @@ const { packager } = require('@electron/packager');
   const key = path.join(__dirname, '..', 'update-key.pub');
   if (fs.existsSync(key)) fs.copyFileSync(key, path.join(out, 'update-key.pub'));
   else console.warn('No update-key.pub: this build will not install updates by itself (run python3 make_release.py --key-only).');
+  // The public half of the licence key (made by make_licence.py): PortHop Pro keys are checked against it.
+  const lkey = path.join(__dirname, '..', 'licence-key.pub');
+  if (fs.existsSync(lkey)) fs.copyFileSync(lkey, path.join(out, 'licence-key.pub'));
+  else console.warn('No licence-key.pub: PortHop Pro keys cannot be checked in this build (run python3 make_licence.py --key-only).');
+  fs.rmSync(buildInfo, { force: true });
   // porthop.cmd: the command line, run by the app's own Electron in Node mode (no separate Node install needed).
   fs.writeFileSync(path.join(out, 'porthop.cmd'), '@echo off\r\nsetlocal\r\nset ELECTRON_RUN_AS_NODE=1\r\n"%~dp0PortHop.exe" "%~dp0resources\\app.asar\\cli.js" %*\r\n');
   const zip = path.join(__dirname, 'dist', 'PortHop-Windows.zip');

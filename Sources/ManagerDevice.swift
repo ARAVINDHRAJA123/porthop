@@ -43,7 +43,7 @@ extension DeviceManager {
 
     /// Keeps the Mac from sleeping while a copy, backup or restore runs.
     func updateAwake() {
-        let busy = isExporting || afcBusy || backupRunning
+        let busy = isExporting || afcBusy || backupRunning || vaultBusy
         if busy, awakeToken == nil {
             awakeToken = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Copying between this Mac and a device")
         } else if !busy, let token = awakeToken {

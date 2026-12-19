@@ -583,4 +583,153 @@ do {
             && !Updates.verify(data, signature: Data("junk".utf8), key: key) && unpacked && wrongVersion && wrongApp && Updates.macAssets(release) != nil)
 }
 
+// MARK: PH-1 Vault, PH-2 Tune-up, PH-3 Pro licences
+let fm = FileManager.default
+func files(below dir: String) -> [String] {
+    (fm.enumerator(atPath: dir)?.allObjects as? [String] ?? []).filter { p in var d: ObjCBool = false; return fm.fileExists(atPath: dir + "/" + p, isDirectory: &d) && !d.boolValue }
+}
+let vaultRoot = Vault.root(for: URL(fileURLWithPath: T + "/vaultdisk"))
+do {
+    // The simulated iPhone backed up twice (nothing is copied the second time), then again after a photo was deleted on it.
+    let items = Vault.items(iPhone: cat)
+    let v1 = Vault.backup(items: items, device: dev, name: "Test iPhone", root: vaultRoot, tools: tools, job: ExportJob())
+    let objects1 = files(below: vaultRoot.path + "/objects").count
+    let v2 = Vault.backup(items: items, device: dev, name: "Test iPhone", root: vaultRoot, tools: tools, job: ExportJob())
+    try? fm.copyItem(atPath: T + "/phone", toPath: T + "/phone2")
+    try? fm.removeItem(atPath: T + "/phone2/DCIM/101APPLE/IMG_0040.JPG")
+    _ = Shell.run("/usr/bin/sqlite3", [T + "/phone2/PhotoData/Photos.sqlite", "DELETE FROM ZASSET WHERE Z_PK=40; DELETE FROM ZADDITIONALASSETATTRIBUTES WHERE ZASSET=40;"])
+    guard case .success(let cat2) = CatalogReader.load(path: T + "/phone2/PhotoData/Photos.sqlite") else { fatalError("catalog 2") }
+    setenv("FAKE_PHONE", T + "/phone2", 1)
+    let v3 = Vault.backup(items: Vault.items(iPhone: cat2), device: dev, name: "Test iPhone", root: vaultRoot, tools: tools, job: ExportJob())
+    setenv("FAKE_PHONE", T + "/phone", 1)
+    let st = Vault.status(root: vaultRoot)
+    let kept = Vault.entries(root: vaultRoot, device: dev.udid, snapshot: nil)
+    let gone = kept.first { $0.name == "IMG_0040.JPG" }
+    let snap3 = (try? Data(contentsOf: v3.snapshot!)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    let live = items.filter { $0.kind == "live" }.count
+    let goneObject = gone.flatMap { $0.original }.map { fm.fileExists(atPath: Vault.objectURL(vaultRoot, name: $0).path) } ?? false
+    let browse = files(below: vaultRoot.path + "/Browse")
+    let clone = browse.first { $0.hasSuffix("IMG_0002 (edited).jpg") }.flatMap { try? Data(contentsOf: URL(fileURLWithPath: vaultRoot.path + "/Browse/" + $0)) }
+    print("  vault:", v1.items, v1.newItems, v1.newFiles, v1.duplicates, v1.cloudOnly, v1.errors.count, objects1, "|", v2.newFiles, v2.newItems, "|", v3.deletedOnPhone, st.snapshots.count, browse.count, live)
+    check("vault: first backup stores every file once (a copy under another name is kept once), skips the iCloud-only item", blank, copied: 0, skipped: 0, failed: 0,
+          extra: v1.items == 51 && v1.newItems == 50 && v1.newFiles == 57 && v1.duplicates == 1 && v1.cloudOnly == 1 && v1.errors.isEmpty && objects1 == 56 && live == 6
+            && v1.line.hasPrefix("50 new · ") && v1.line.hasSuffix(" · 0 errors"))
+    check("vault: second backup copies nothing; a photo deleted on the phone is kept and marked", blank, copied: 0, skipped: 0, failed: 0,
+          extra: v2.newFiles == 0 && v2.newItems == 0 && v2.duplicates == 0 && v3.newFiles == 0 && v3.deletedOnPhone == 1 && gone?.deletedOn != nil && goneObject
+            && (snap3["deletedOnPhone"] as? [[String: Any]])?.first?["name"] as? String == "IMG_0040.JPG" && st.snapshots.count == 3 && st.objects == 56)
+    check("vault: Browse view on APFS, as clones named by date (edits and Live Photo videos beside their originals)", blank, copied: 0, skipped: 0, failed: 0,
+          extra: v1.browse && browse.count == 57 && clone?.suffix(6) == Data("EDITED".utf8) && browse.contains { $0.hasSuffix("IMG_0007.mov") })
+}
+do {
+    // exFAT-like drive (no clones): no Browse folder, the vault itself is complete. Then a crash part-way, and a clean run after.
+    let flat = Vault.root(for: URL(fileURLWithPath: T + "/vault-exfat"))
+    var o = Vault.Options(); o.browse = false
+    let e = Vault.backup(items: Vault.items(iPhone: cat), device: dev, name: "Test iPhone", root: flat, tools: tools, options: o, job: ExportJob())
+    let crashRoot = Vault.root(for: URL(fileURLWithPath: T + "/vault-crash"))
+    var c = Vault.Options(); c.browse = false; c.crashAfterFiles = 10
+    let crashed = Vault.backup(items: Vault.items(iPhone: cat), device: dev, name: "Test iPhone", root: crashRoot, tools: tools, options: c, job: ExportJob())
+    let leftovers = files(below: crashRoot.path + "/tmp").count
+    try? Data("half a file".utf8).write(to: crashRoot.appendingPathComponent("tmp/junk.part"))
+    let after = Vault.backup(items: Vault.items(iPhone: cat), device: dev, name: "Test iPhone", root: crashRoot, tools: tools, options: o, job: ExportJob())
+    let clean = Vault.verify(root: crashRoot, sample: 1.0)
+    let objs = files(below: crashRoot.path + "/objects")
+    check("vault on a drive without clones (exFAT): no Browse folder, every file stored", blank, copied: 0, skipped: 0, failed: 0,
+          extra: !e.browse && !fm.fileExists(atPath: flat.path + "/Browse") && e.newFiles == 57 && files(below: flat.path + "/objects").count == 56)
+    check("vault: a crash part-way leaves no partial file; the next run finishes cleanly", blank, copied: 0, skipped: 0, failed: 0,
+          extra: crashed.crashed && crashed.snapshot == nil && leftovers > 0 && after.newFiles == 47 && after.snapshot != nil && !fm.fileExists(atPath: crashRoot.path + "/tmp")
+            && objs.count == 56 && !objs.contains { $0.hasSuffix(".part") } && clean.checked == 56 && clean.damaged.isEmpty && clean.missing.isEmpty)
+    // Verify finds a damaged file; export restores a stretch of time to a folder, and again copies nothing new.
+    let victim = Vault.entries(root: flat, device: dev.udid, snapshot: nil).first { $0.name == "IMG_0010.JPG" }!.original!
+    let vf = Vault.objectURL(flat, name: victim)
+    var bytes = try! Data(contentsOf: vf); bytes[100] ^= 0xFF; try! bytes.write(to: vf)
+    let bad = Vault.verify(root: flat)
+    let all = Vault.entries(root: vaultRoot, device: dev.udid, snapshot: nil)
+    let pick = all.filter { ($0.taken ?? .distantPast) >= Date(timeIntervalSinceReferenceDate: 780000000 - 20 * 86400 * 3.3) }
+    let x1 = Vault.export(pick, root: vaultRoot, to: URL(fileURLWithPath: T + "/vault-out"), removeLocation: false, job: ExportJob())
+    let x2 = Vault.export(pick, root: vaultRoot, to: URL(fileURLWithPath: T + "/vault-out"), removeLocation: false, job: ExportJob())
+    let parts = pick.reduce(0) { $0 + $1.files.count }
+    print("  vault verify/export:", bad.damaged, victim, pick.count, parts, x1, x2)
+    check("vault: verify reports a damaged file; export restores by date and never copies twice", blank, copied: 0, skipped: 0, failed: 0,
+          extra: bad.damaged.count == 1 && bad.damaged[0].hasSuffix(victim) && pick.count == 22 && x1.copied == parts && x1.failed == 0 && x2.copied == 0 && x2.skipped == parts)
+}
+do {
+    // The same photo on the Android phone is stored once: both phones' items point at one file.
+    let dup = droid + "/DCIM/Camera/DUP_0005.jpg"
+    try? fm.copyItem(atPath: T + "/phone/DCIM/100APPLE/IMG_0005.JPG", toPath: dup)
+    let out = Android.shell(Vault.androidQuery, device: ad, tools: at, timeout: 60) ?? ""
+    let items = Vault.items(android: out)
+    let before = files(below: vaultRoot.path + "/objects").count
+    let a = Vault.backup(items: items, device: ad, name: "Pixel 8", root: vaultRoot, tools: at, job: ExportJob())
+    let again = Vault.backup(items: items, device: ad, name: "Pixel 8", root: vaultRoot, tools: at, job: ExportJob())
+    let h = Vault.sha256(URL(fileURLWithPath: dup))!
+    let both = Vault.entries(root: vaultRoot, device: ad.udid, snapshot: nil).contains { $0.original?.hasPrefix(h) == true }
+        && Vault.entries(root: vaultRoot, device: dev.udid, snapshot: nil).contains { $0.original?.hasPrefix(h) == true }
+    print("  android vault:", items.count, a.newFiles, a.duplicates, a.errors, before, files(below: vaultRoot.path + "/objects").count)
+    check("vault: an Android phone's photos join the same vault; a photo the iPhone already gave is stored once", blank, copied: 0, skipped: 0, failed: 0,
+          extra: items.count >= 3 && a.newFiles == items.count && a.duplicates >= 1 && a.errors.isEmpty && again.newFiles == 0 && both
+            && files(below: vaultRoot.path + "/objects").count == before + items.count - a.duplicates && items.allSatisfy { $0.taken != nil })
+}
+do {
+    // Tune-up on a simulated Xiaomi phone: measure, switch off 10 things, measure again, undo all: the phone is as it was.
+    setenv("FAKE_ANDROID_BRAND", "Xiaomi", 1)
+    setenv("FAKE_ANDROID_CMDLOG", T + "/tune-cmds.log", 1)
+    let stateFile = T + "/android.state.json"
+    try? fm.removeItem(atPath: stateFile)
+    let start = (try? Data(contentsOf: URL(fileURLWithPath: stateFile))) ?? Data()
+    let st = TuneUp.readState(ad, tools: at)!
+    let prof = TuneUp.profile(for: st, in: TuneUp.profiles(in: URL(fileURLWithPath: fm.currentDirectoryPath + "/../profiles")))!
+    let cands = TuneUp.candidates(prof, state: st)
+    let (b, berr) = TuneUp.measure(ad, tools: at, state: st, pause: 0)
+    var choices = cands.filter { $0.status == .available && $0.item.action == "disable" }.prefix(7).map { TuneUp.Choice(item: $0.item) }
+    choices[2].removeForUser = true
+    choices.append(TuneUp.Choice(item: prof.items.first { $0.action == "animation" }!))
+    let dir = URL(fileURLWithPath: T + "/tuneups")
+    let (j, jerr) = TuneUp.apply(choices, profile: prof, device: ad, tools: at, state: st, before: b, in: dir)
+    let st2 = TuneUp.readState(ad, tools: at)!
+    let (aft, _) = TuneUp.measure(ad, tools: at, state: st2, pause: 0)
+    let jj = TuneUp.saveAfter(aft!, to: j!, in: dir)
+    let outstanding = TuneUp.outstanding(serial: ad.udid, in: dir)
+    let report = TuneUp.reportHTML(jj)
+    let undo = TuneUp.undoAll(serial: ad.udid, device: ad, tools: at, in: dir)
+    let end = (try? Data(contentsOf: URL(fileURLWithPath: stateFile))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    let restored = (end["disabled"] as? [String])?.isEmpty == true && (end["removed"] as? [String])?.isEmpty == true && (end["settings"] as? [String: String])?.isEmpty == true
+    let log = (try? String(contentsOfFile: T + "/tune-cmds.log", encoding: .utf8)) ?? ""
+    let touchedProtected = ["com.miui.home", "com.google.android.gms", "com.miui.securitycenter", "com.android.settings", "com.android.systemui"].contains { log.contains("disable-user --user 0 \($0)") || log.contains("uninstall -k --user 0 \($0)") }
+    print("  tune-up:", st.manufacturer, st.launcher, b?.launcherJank as Any, aft?.launcherJank as Any, j?.entries.count as Any, outstanding, undo, berr as Any, jerr as Any)
+    check("tune-up: Xiaomi profile, nothing pre-ticked until checked on a real phone, protected apps never offered", blank, copied: 0, skipped: 0, failed: 0,
+          extra: prof.id == "xiaomi_hyperos" && st.launcher == "com.miui.home" && cands.allSatisfy { !$0.tickedByDefault } && TuneUp.isProtected("com.miui.home", state: st)
+            && TuneUp.isProtected("com.google.android.inputmethod.latin", state: st) && cands.first { $0.item.package == "com.miui.msa.global" }?.status == .available
+            && cands.first { $0.item.package == "com.miui.player" }?.status == .notInstalled)
+    check("tune-up: measured before and after, 10 changes journaled, undo all puts the phone back exactly", blank, copied: 0, skipped: 0, failed: 0,
+          extra: start.isEmpty && b?.launcherJank == 30.0 && b?.settingsJank == 30.0 && b?.freeRAMKB == 2_000_000 && b?.temperatureC == 31.2 && j?.entries.count == 10
+            && j?.entries.allSatisfy { $0.state == "applied" } == true && aft?.launcherJank == 12.0 && outstanding == 10 && undo.reverted == 10 && undo.failed.isEmpty
+            && restored && !touchedProtected && TuneUp.outstanding(serial: ad.udid, in: dir) == 0 && report.contains("Tune-up report") && report.contains("30.0%") && report.contains("12.0%"))
+    setenv("FAKE_BATTERY", "20", 1)
+    let low = TuneUp.apply(choices, profile: prof, device: ad, tools: at, state: TuneUp.readState(ad, tools: at)!, before: nil, in: dir).1
+    unsetenv("FAKE_BATTERY")
+    setenv("FAKE_INPUT_BLOCKED", "1", 1)
+    let blocked = TuneUp.measure(ad, tools: at, state: st, pause: 0).1
+    unsetenv("FAKE_INPUT_BLOCKED")
+    check("tune-up: refuses below 30% battery; explains Xiaomi's USB debugging (Security settings) switch", blank, copied: 0, skipped: 0, failed: 0,
+          extra: low?.contains("30%") == true && blocked == TuneUp.inputBlocked)
+    unsetenv("FAKE_ANDROID_BRAND"); unsetenv("FAKE_ANDROID_CMDLOG")
+}
+do {
+    // Pro licence keys (shared cases): valid, a year of updates that ended, edited, cut short, another key or edition.
+    let g = FileManager.default.currentDirectoryPath + "/golden/licence"
+    let key = Data(base64Encoded: (try! String(contentsOfFile: g + "/test-key.pub", encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines))!
+    let cases = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: g + "/cases.json"))) as! [String: Any]
+    var bad: [String] = []
+    for c in cases["cases"] as! [[String: Any]] {
+        let r = Licence.check(c["key"] as? String, publicKey: key, buildDate: cases["buildDate"] as! String)
+        let got: String
+        switch r { case .none: got = "none"; case .valid(let i): got = "valid " + i.updatesUntil; case .updatesEnded(let i): got = "updatesEnded " + i.updatesUntil; case .invalid: got = "invalid" }
+        let want = (c["status"] as! String) + ((c["until"] as? String).map { " " + $0 } ?? "")
+        if got != want { bad.append("\(c["name"]!): \(got)") }
+    }
+    if !bad.isEmpty { print("  licence:", bad) }
+    check("Pro licence keys (shared cases) and the email hash", blank, copied: 0, skipped: 0, failed: 0,
+          extra: bad.isEmpty && Licence.emailHash(cases["email"] as! String) == cases["emailHash"] as! String && Licence.check("x", publicKey: nil, buildDate: "2026-12-11") != .none)
+}
+
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)

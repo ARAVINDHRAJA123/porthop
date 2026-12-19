@@ -42,7 +42,7 @@ function loadCatalog(dbPath) {
     const sql = `SELECT a.Z_PK pk, ${col('ZUUID', "''")} uuid, ${col('ZHASADJUSTMENTS', '0')} edited, ${cloud} cloud, a.ZDIRECTORY dir, a.ZFILENAME fn, ${orig} orig, ${size} size, ${hidden} hidden,
         ${col('ZFAVORITE', '0')} fav, ${col('ZTRASHEDSTATE', '0')} trashed, ${col('ZKIND', '0')} kind, ${col('ZDATECREATED', '0')} ts,
         ${col('ZWIDTH', '0')} w, ${col('ZHEIGHT', '0')} h, ${col('ZDURATION', '0.0')} dur, ${shot} shot,
-        ${col('ZCAMERACAPTUREDEVICE', '0')} cam, ${col('ZKINDSUBTYPE', '0')} sub
+        ${col('ZCAMERACAPTUREDEVICE', '0')} cam, ${col('ZKINDSUBTYPE', '0')} sub, ${col('ZMODIFICATIONDATE', '0')} modified
       FROM ${table} a ${joinAttr ? 'LEFT JOIN ZADDITIONALASSETATTRIBUTES attr ON attr.ZASSET = a.Z_PK' : ''}
       WHERE a.ZFILENAME IS NOT NULL AND a.ZDIRECTORY IS NOT NULL AND a.ZFILENAME != ''
       ORDER BY ${cols.has('ZDATECREATED') ? 'a.ZDATECREATED DESC' : 'a.Z_PK DESC'}`;
@@ -61,7 +61,7 @@ function loadCatalog(dbPath) {
         width: Number(r.w) || 0, height: Number(r.h) || 0, duration: Number(r.dur) || 0,
         isHidden: Number(r.hidden) !== 0, isFavorite: Number(r.fav) !== 0, isTrashed: Number(r.trashed) !== 0,
         isVideo: kind === 1, isScreenshot: Number(r.shot) !== 0 || sub === 10, isSelfie: Number(r.cam) === 1,
-        isLivePhoto: kind === 0 && sub === 2, ts, dateText: dt, ext, isHEIC: ext === 'HEIC' || ext === 'HEIF',
+        isLivePhoto: kind === 0 && sub === 2, ts, modified: Number(r.modified) || 0, dateText: dt, ext, isHEIC: ext === 'HEIC' || ext === 'HEIF',
         yearMonth: date ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}` : 'Unknown Date',
       };
       a.remotePath = (dir.startsWith('/') ? dir.slice(1) : dir) + '/' + fn;

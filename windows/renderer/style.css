@@ -333,3 +333,25 @@ progress::-webkit-progress-bar { background: transparent; } progress::-webkit-pr
 .spy-row > span:first-child { color: var(--red, #e5484d); }
 .spy-row div { display: flex; flex-direction: column; }
 .android-dest .dest-ic { background: #2fb36b; }
+
+/* PortHop Pro, the Vault and the tune-up (pro.js) */
+.pro-lock { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: var(--r-lg); background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.pro-lock > div { flex: 1; } .pro-lock .dim { color: inherit; opacity: .8; }
+.pro-feature { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; } .pro-feature svg { color: var(--accent); flex: none; }
+.vault-body { display: flex; gap: 14px; flex: 1; min-height: 0; }
+.vault-side { width: 230px; flex: none; display: flex; flex-direction: column; gap: 4px; overflow: auto; }
+.vault-snap { text-align: left; padding: 8px 12px; border-radius: var(--r-md); background: transparent; border: 0; color: var(--text); cursor: pointer; display: flex; flex-direction: column; }
+.vault-snap:hover { background: var(--raised); } .vault-snap.on { background: var(--md-secondary-container); color: var(--md-on-secondary-container); }
+.vault-items { flex: 1; overflow: auto; min-width: 0; }
+.vault-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; position: sticky; top: 0; background: var(--bg); padding-bottom: 6px; z-index: 1; }
+.vault-month { font-size: 14px; margin: 12px 0 6px; }
+.vault-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.vault-tile { display: flex; flex-direction: column; gap: 3px; cursor: default; }
+.vault-tile small { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
+.vault-pic { position: relative; aspect-ratio: 1; border-radius: var(--r-sm); background: var(--raised); overflow: hidden; display: grid; place-items: center; color: var(--faint); border: 3px solid transparent; }
+.vault-tile.on .vault-pic { border-color: var(--accent); }
+.vault-pic img { width: 100%; height: 100%; object-fit: cover; }
+.vault-badges { position: absolute; top: 4px; right: 4px; display: flex; gap: 2px; }
+.vault-badges svg { width: 16px; height: 16px; padding: 2px; border-radius: 50%; background: rgba(0,0,0,.55); color: #fff; }
+.tune-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.tune-stat { padding: 12px 16px; } .tune-stat b { font-size: 18px; }

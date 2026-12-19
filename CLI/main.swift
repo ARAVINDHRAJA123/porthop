@@ -7,7 +7,7 @@ import Foundation
 let exe = Bundle.main.executableURL?.resolvingSymlinksInPath() ?? URL(fileURLWithPath: CommandLine.arguments[0])
 let appInfo = (try? Data(contentsOf: exe.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")))
     .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
-let version = appInfo?["CFBundleShortVersionString"] as? String ?? "2.2"
+let version = appInfo?["CFBundleShortVersionString"] as? String ?? "2.3"
 var args = Array(CommandLine.arguments.dropFirst())
 func flag(_ name: String) -> Bool { if let i = args.firstIndex(of: name) { args.remove(at: i); return true }; return false }
 func option(_ name: String) -> String? {
@@ -35,6 +35,13 @@ porthop \(version): copy photos and videos off an iPhone or iPad, from Terminal.
   porthop check <backup folder>      check an iPhone backup for known spyware (exit code 1 when something matches)
   porthop check                      check a connected Android phone for known spyware and stalkerware
       an encrypted backup's password is asked for, or read from the first line piped in
+  porthop vault <drive>              back up the connected iPhone or Android phone into <drive>/PortHop Vault:
+                                     only what's new is copied, each file is kept once, each backup is a dated snapshot (Pro)
+  porthop vault status <drive>       the vault's phones, snapshots and size
+  porthop vault verify <drive>       re-check 2% of the files plus each phone's latest snapshot (exit code 1 if any changed)
+  porthop vault export <drive> <folder> [--from 2024-01-01] [--to 2024-12-31] [--album "Goa Trip"] [--no-location]
+                                     copy files out of the vault into year and month folders (never overwrites)
+  porthop licence [key]              show PortHop Pro's status, or enter a licence key
 
   Pattern tokens: \(Pattern.tokens)
   Options: --device <id> picks a device when several are connected; --json prints machine-readable results.
@@ -118,6 +125,61 @@ if command == "check", let path = args.first {
     }
 }
 
+// PortHop Pro: checked on this Mac against the key built into PortHop.app (nothing is sent anywhere).
+let licence = Licence.current(info: appInfo)
+if command == "licence" || command == "license" {
+    if let key = args.first {
+        let c = Licence.check(key, publicKey: Licence.publicKey(info: appInfo), buildDate: Licence.buildDate(info: appInfo))
+        guard c.isPro else { fail(Licence.describe(c)) }
+        guard Licence.save(key) else { fail("The key could not be saved.", 3) }
+        print(Licence.describe(c)); exit(0)
+    }
+    print(Licence.describe(licence)); exit(licence.isPro ? 0 : 1)
+}
+
+// The vault's own commands need no phone; restoring and checking stay free.
+if command == "vault", let sub = args.first, ["status", "verify", "export"].contains(sub) {
+    guard args.count >= 2 else { fail("Usage: porthop vault \(sub) <drive>") }
+    let root = Vault.root(for: URL(fileURLWithPath: expand(args[1])))
+    guard Vault.exists(at: root) else { fail("There is no PortHop Vault at \(root.path).", 3) }
+    switch sub {
+    case "status":
+        let st = Vault.status(root: root)
+        if json {
+            emit(["files": st.objects, "bytes": st.bytes, "phones": st.devices,
+                  "snapshots": st.snapshots.map { ["file": $0.file, "phone": $0.deviceName, "takenAt": Vault.iso($0.takenAt), "items": $0.items, "new": $0.newItems, "errors": $0.errors] as [String: Any] }])
+        } else {
+            print("\(st.objects) files, \(Fmt.bytes(st.bytes)), \(st.devices.count) phone\(st.devices.count == 1 ? "" : "s")")
+            for s in st.snapshots { print("\(Vault.iso(s.takenAt))\t\(s.deviceName)\t\(s.items) items\t\(s.newItems) new") }
+        }
+        exit(0)
+    case "verify":
+        let v = Vault.verify(root: root)
+        if json { emit(["checked": v.checked, "damaged": v.damaged, "missing": v.missing]) }
+        else {
+            print("Checked \(v.checked) files: \(v.damaged.count) damaged, \(v.missing.count) missing.")
+            for f in v.damaged { print("  damaged: \(f)") }
+            for f in v.missing { print("  missing: \(f)") }
+        }
+        exit(v.damaged.isEmpty && v.missing.isEmpty ? 0 : 1)
+    default:
+        let from = option("--from"), to = option("--to"), album = option("--album"), noLocation = flag("--no-location")
+        guard args.count >= 3 else { fail("Usage: porthop vault export <drive> <folder> [--from yyyy-mm-dd] [--to yyyy-mm-dd] [--album name]") }
+        let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd"
+        let start = from.flatMap { day.date(from: $0) }, end = to.flatMap { day.date(from: $0) }.map { $0.addingTimeInterval(86400) }
+        if (from != nil && start == nil) || (to != nil && end == nil) { fail("Dates are written like 2024-12-31.") }
+        let phones = Vault.status(root: root).devices.keys.filter { wantedDevice == nil || $0 == wantedDevice }
+        let list = phones.sorted().flatMap { Vault.entries(root: root, device: $0, snapshot: nil) }.filter { e in
+            (start == nil || (e.taken.map { $0 >= start! } ?? false)) && (end == nil || (e.taken.map { $0 < end! } ?? false))
+                && (album == nil || e.albums.contains { $0.caseInsensitiveCompare(album!) == .orderedSame })
+        }
+        let r = Vault.export(list, root: root, to: URL(fileURLWithPath: expand(args[2])), removeLocation: noLocation, job: ExportJob())
+        if json { emit(["copied": r.copied, "skipped": r.skipped, "failed": r.failed, "bytes": r.bytes]) }
+        else { print("Copied \(r.copied) (\(Fmt.bytes(r.bytes))), already there \(r.skipped), couldn't copy \(r.failed).") }
+        exit(r.failed == 0 ? 0 : 1)
+    }
+}
+
 let found = AFC.findDevices(tools) + Android.findDevices(tools)
 if command == "devices" {
     let list: [[String: Any]] = found.map { d in
@@ -129,7 +191,7 @@ if command == "devices" {
     exit(0)
 }
 
-let androidToo = ["apps", "check"].contains(command)
+let androidToo = ["apps", "check", "vault"].contains(command)
 guard let device = (wantedDevice.map { id in found.first { $0.udid == id } } ?? found.first(where: { !$0.isAndroid }) ?? (androidToo ? found.first : nil)) else {
     fail(wantedDevice != nil ? "No connected device has the id \(wantedDevice!)." : "No iPhone or iPad. Plug it in, unlock it and tap Trust.", 3)
 }
@@ -157,6 +219,29 @@ func catalog() -> Catalog {
 }
 
 switch command {
+case "vault":
+    guard let place = args.first else { fail("Usage: porthop vault <drive>   (see porthop help)") }
+    guard licence.isPro else { fail("The vault is part of PortHop Pro (\(Licence.price)). Enter a key with: porthop licence <key>", 4) }
+    let root = Vault.root(for: URL(fileURLWithPath: expand(place)))
+    let items = device.isAndroid ? Vault.items(android: Android.shell(Vault.androidQuery, device: device, tools: tools, timeout: 180) ?? "") : Vault.items(iPhone: catalog())
+    let name = device.isAndroid ? Android.name(of: device, tools: tools) : AFC.name(of: device, tools: tools)
+    var lastShown = Date.distantPast
+    let s = Vault.backup(items: items, device: device, name: name, root: root, tools: tools, job: ExportJob()) { p in
+        guard !json, Date().timeIntervalSince(lastShown) > 1 else { return }
+        lastShown = Date()
+        FileHandle.standardError.write(Data("\rCopying \(p.done) of \(p.total)…".utf8))
+    }
+    if let fatal = s.fatal { fail(fatal, 3) }
+    if json {
+        emit(["items": s.items, "new": s.newItems, "newFiles": s.newFiles, "newBytes": s.newBytes, "duplicates": s.duplicates, "onlyInICloud": s.cloudOnly,
+              "deletedOnPhone": s.deletedOnPhone, "errors": s.errors, "snapshot": s.snapshot?.lastPathComponent ?? NSNull(), "browse": s.browse])
+    } else {
+        if !s.errors.isEmpty || s.newFiles > 0 { FileHandle.standardError.write(Data("\r".utf8)) }
+        print("\(name): \(s.line)\(s.cloudOnly > 0 ? " · \(s.cloudOnly) only in iCloud" : "")\(s.deletedOnPhone > 0 ? " · \(s.deletedOnPhone) deleted on the phone, kept" : "")")
+        for e in s.errors.prefix(20) { print("  \(e)") }
+    }
+    exit(s.errors.isEmpty ? 0 : 1)
+
 case "groups":
     let cat = catalog()
     let groups = cat.smart.filter { !$0.assets.isEmpty || $0.id == "smart_hidden" } + cat.user + cat.people
@@ -170,7 +255,7 @@ case "copy":
     if let n = option("--names") { o.namePattern = n }
     o.convertHEIC = flag("--heic-to-jpeg"); o.editedVersions = flag("--edited"); o.includeLiveVideo = flag("--live")
     o.useOriginalNames = flag("--original-names"); o.removeLocation = flag("--no-location")
-    o.saveReport = !flag("--no-report"); o.setDates = !flag("--no-dates")
+    o.saveReport = !flag("--no-report") && licence.isPro; o.setDates = !flag("--no-dates")   // copy reports are part of Pro
     let want = args[0], folder = URL(fileURLWithPath: (args[1] as NSString).expandingTildeInPath)
     let cat = catalog()
     let all = cat.smart + cat.user + cat.people

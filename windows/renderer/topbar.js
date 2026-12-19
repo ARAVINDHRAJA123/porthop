@@ -67,7 +67,7 @@ function updateSheet(u) {
 
 function drawTopBar() {
   const s = state, ready = s.phase === 'ready';
-  const back = ready && selection !== 'nav_home' ? h('button', { class: 'tb-btn', title: 'Back to Shores', onclick: () => go('nav_home') }, icon('back')) : null;
+  const back = (ready || ['nav_vault', 'nav_pro'].includes(selection)) && selection !== 'nav_home' ? h('button', { class: 'tb-btn', title: 'Back to Shores', onclick: () => go('nav_home') }, icon('back')) : null;
   const pill = h('div', { class: 'splitbtn' },
     h('button', { class: 'split-main', disabled: !ready, title: 'Battery and device details', onclick: () => go('nav_device') },
       h('i', { class: 'dot' + (ready ? '' : ' off') }), ready ? s.details.name : 'No device'),
@@ -76,9 +76,10 @@ function drawTopBar() {
   const settingsBtn = h('button', { class: 'tb-btn', title: 'Settings and licences', onclick: async (e) => {
     const target = e.currentTarget, now = await api.call('appearance'), wifi = await api.call('wifi'), autoUpdate = await api.call('update:auto');
     const mode = (v, label, ic) => [label, now === v ? 'check' : ic, () => api.call('appearance', v)];
-    popover(target, [mode('system', 'Match Windows', 'contrast'), mode('light', 'Light', 'sun'), mode('dark', 'Dark', 'moon'),
+    popover(target, [[s.pro ? 'PortHop Pro' : 'PortHop Pro…', 'heart', () => go('nav_pro')], ['Vault…', 'drive', () => go('nav_vault')], '-', mode('system', 'Match Windows', 'contrast'), mode('light', 'Light', 'sun'), mode('dark', 'Dark', 'moon'),
       [wifi ? 'Stop finding phones on Wi-Fi' : 'Also find phones on Wi-Fi (slower)', wifi ? 'check' : 'globe', () => api.call('wifi', !wifi)],
       ['Check for updates…', 'update', checkUpdates], [autoUpdate ? 'Checking for updates weekly' : 'Check for updates weekly', autoUpdate ? 'check' : 'clock', () => api.call('update:auto', !autoUpdate)],
+      '-', ['Copy diagnostics', 'report', copyDiagnostics], ['Help with USB and Trust', 'info', () => api.call('help:faq')],
       ['Open-source licences', 'file', () => api.call('licences')], ['PortHop on GitHub', 'globe', () => api.call('github')]]);
   } }, icon('dots'));
   // A newer release on GitHub shows as a small button.
@@ -113,7 +114,9 @@ function devicePopover(anchor) {
   if (isAndroid()) items.push(['Screen', 'screen', () => go('nav_screen')]);   // an iPhone's screen needs a Mac
   items.push(['Apps', 'app', () => go('nav_apps')]);
   if (!isAndroid()) items.push(['Music & ringtones', 'music', () => go('nav_music')]);
-  items.push(['Spyware check', 'shield', () => go('nav_check')], '-', ['Refresh', 'refresh', () => api.call('refresh')]);
+  items.push(['Spyware check', 'shield', () => go('nav_check')], ['Vault', 'drive', () => go('nav_vault')]);
+  if (isAndroid()) items.push(['Tune-up', 'bolt', () => go('nav_tuneup')]);
+  items.push('-', ['Refresh', 'refresh', () => api.call('refresh')]);
   popover(anchor, items);
 }
 

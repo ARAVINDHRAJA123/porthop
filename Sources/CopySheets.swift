@@ -138,7 +138,8 @@ struct ExportSheet: View {
                         }
                         option("Use original camera filenames", "The name the photo had when it was taken or imported.", $m.options.useOriginalNames)
                         option("Remove location from the copies", "Wipes where each photo and video was taken. Nothing is re-encoded, so quality is untouched.", $m.options.removeLocation)
-                        option("Save a copy report", "A list of what was copied, and anything that wasn't with the reason, in a “PortHop Reports” folder.", $m.options.saveReport)
+                        option(m.isPro ? "Save a copy report" : "Save a copy report (Pro)", "A list of what was copied, and anything that wasn't with the reason, in a “PortHop Reports” folder.", m.isPro ? $m.options.saveReport : .constant(false))
+                            .disabled(!m.isPro)
                         VStack(alignment: .leading, spacing: 5) {
                             HStack {
                                 Text("File names")

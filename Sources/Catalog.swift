@@ -73,7 +73,8 @@ enum CatalogReader {
                \(col("ZDURATION", "0.0")), \(screenshotExpr), \(col("ZCAMERACAPTUREDEVICE", "0")),
                \(col("ZKINDSUBTYPE", "0")), \(col("ZHASADJUSTMENTS", "0")),
                \(cols.contains("ZCLOUDLOCALSTATE") && cols.contains("ZCLOUDASSETGUID")
-                  ? "CASE WHEN COALESCE(a.ZCLOUDASSETGUID, '') != '' AND COALESCE(a.ZCLOUDLOCALSTATE, 1) = 0 THEN 1 ELSE 0 END" : "0")
+                  ? "CASE WHEN COALESCE(a.ZCLOUDASSETGUID, '') != '' AND COALESCE(a.ZCLOUDLOCALSTATE, 1) = 0 THEN 1 ELSE 0 END" : "0"),
+               \(col("ZMODIFICATIONDATE", "0"))
         FROM \(assetTable) a
         \(joinAttr ? "LEFT JOIN ZADDITIONALASSETATTRIBUTES attr ON attr.ZASSET = a.Z_PK" : "")
         WHERE a.ZFILENAME IS NOT NULL AND a.ZDIRECTORY IS NOT NULL AND a.ZFILENAME != ''
@@ -114,6 +115,7 @@ enum CatalogReader {
             )
             asset.isEdited = sqlite3_column_int(stmt, 17) != 0
             asset.isCloudOnly = sqlite3_column_int(stmt, 18) != 0
+            asset.modified = sqlite3_column_double(stmt, 19)
             ordered.append(asset)
             byPK[pk] = asset
         }
