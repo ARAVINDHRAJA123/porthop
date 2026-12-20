@@ -169,6 +169,7 @@ PortHop has been tried on real hardware only with an iPhone 15 Pro Max on iOS 27
   - Wi-Fi backups;
   - updates that install themselves;
   - the command line on Windows;
+  - the Windows look on a real PC (Segoe Fluent Icons, Mica and the accent colour can't be shown from a Mac);
   - the spyware check on a real phone.
 
 Each of these is listed here until someone has tried it on a real device.
@@ -181,7 +182,7 @@ Each of these is listed here until someone has tried it on a real device.
 
 ## Windows edition
 
-`windows/` holds a Windows edition with the same features and the same Shores layout, dressed in Material 3 Expressive: a colour scheme generated with Google's Material colour library, Google's Material Symbols icons in shape-morphing containers, a wavy progress bar and springy motion (an Electron app, so it can be built and tested from a Mac). See `windows/README.md`. It has been tested against simulated devices only, not yet on a real Windows PC.
+`windows/` holds a Windows edition with the same features and the same Shores layout, dressed as a Windows 11 app: Segoe UI Variable, Windows' own Segoe Fluent Icons (the font that ships with Windows; drawn icons stand in where it isn't installed), 4 px controls and 8 px cards with hairline edges, your Windows accent colour, and Mica behind the window on Windows 11 (an Electron app, so it can be built and tested from a Mac). The Mac edition uses Apple's SF Symbols the way Apple's own apps do. On both, animations only move, scale or fade, so they run at the screen's full rate, 120 Hz on ProMotion and 120 Hz monitors. See `windows/README.md`. It has been tested against simulated devices only, not yet on a real Windows PC.
 
 ![PortHop for Windows](screenshots/7-windows-shores.png)
 

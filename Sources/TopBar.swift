@@ -106,7 +106,7 @@ struct AskField: View {
                 }
                 .onExitCommand { text = ""; focused.wrappedValue = false }
             if text.isEmpty {
-                Text("⌘K").font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(Theme.faint)
+                Text("⌘K").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.faint)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line))
             } else {

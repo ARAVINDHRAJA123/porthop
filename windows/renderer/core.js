@@ -28,7 +28,29 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 // Material Symbols (Rounded, filled), generated into icons.js by tools/fetch-icons.mjs.
-const icon = (name) => h('span', { html: `<svg class="ms" viewBox="0 -960 960 960"><path d="${MATERIAL_ICONS[name] || MATERIAL_ICONS.app}"/></svg>`, style: 'display:contents' });
+// Windows' own icons: the Segoe Fluent Icons font that ships with Windows 11 (Segoe MDL2 Assets on Windows 10), drawn
+// in the same 24-unit box as the fallback icons so every size rule applies to both. Where neither font is installed
+// (or an icon has no Windows equivalent) the drawn icon is used instead.
+const FLUENT_ICONS = { home: 0xE80F, phone: 0xE8EA, photo: 0xE8B9, eye: 0xE890, heart: 0xEB51, video: 0xE714, shot: 0xE722, selfie: 0xE722, camera: 0xE722,
+  person: 0xE77B, trash: 0xE74D, album: 0xE8F1, app: 0xE71D, info: 0xE946, clock: 0xE823, folder: 0xE8B7, file: 0xE8A5, msg: 0xE8BD,
+  chats: 0xE8F2, note: 0xE70B, music: 0xEC4F, cal: 0xE787, call: 0xE717, globe: 0xE774, box: 0xE7B8, up: 0xE898, down: 0xE896,
+  arrow: 0xE72A, back: 0xE72B, chev: 0xE70D, dots: 0xE712, search: 0xE721, drive: 0xEDA2, lock: 0xE72E, refresh: 0xE72C,
+  restart: 0xE777, moon: 0xE708, sun: 0xE706, plus: 0xE710, warn: 0xE7BA, check: 0xE73E, bolt: 0xE945, update: 0xE895, wifi: 0xE701,
+  pdf: 0xEA90, mic: 0xE720, contact: 0xE779, event: 0xE787, terminal: 0xE756, backup: 0xE753, shield: 0xEA18, screen: 0xE7F4,
+  record: 0xE7C8, stop: 0xE71A, square: 0xE739, circle: 0xEA3A, bell: 0xEA8F, install: 0xE896, send: 0xE724 };
+const FLUENT_FONT = (() => {
+  try {
+    const c = document.createElement('canvas').getContext('2d'), probe = String.fromCodePoint(0xE80F, 0xE8EA, 0xE721);
+    const width = (font) => { c.font = `20px ${font}`; return c.measureText(probe).width; };
+    const plain = width('monospace');
+    return ['Segoe Fluent Icons', 'Segoe MDL2 Assets'].find((f) => Math.abs(width(`"${f}", monospace`) - plain) > 0.5) || null;
+  } catch { return null; }
+})();
+const icon = (name) => {
+  const glyph = FLUENT_FONT && FLUENT_ICONS[name];
+  if (glyph) return h('span', { html: `<svg class="ms fl" viewBox="0 0 24 24"><text x="12" y="12" text-anchor="middle" dominant-baseline="central" font-family="${FLUENT_FONT}" font-size="20">&#x${glyph.toString(16)};</text></svg>`, style: 'display:contents' });
+  return h('span', { html: `<svg class="ms" viewBox="0 -960 960 960"><path d="${MATERIAL_ICONS[name] || MATERIAL_ICONS.app}"/></svg>`, style: 'display:contents' });
+};
 const tile = (name, color) => h('span', { class: 'tile', style: `background:${color}` }, icon(name));
 const bytes = (n) => {
   if (!(n > 0)) return '—';

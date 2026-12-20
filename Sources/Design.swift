@@ -31,7 +31,7 @@ enum Theme {
     static let warning = Color(nsColor: .systemOrange)
     static let danger = Color(nsColor: .systemRed)
 
-    static let gradient = LinearGradient(colors: [accentLight, accent, accentDeep], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let gradient = LinearGradient(colors: [accent, accent], startPoint: .leading, endPoint: .trailing)
 
     static func color(for id: String) -> Color {
         switch id {
@@ -54,38 +54,20 @@ enum Theme {
 
 /// An icon in Apple's own style: a colour tile lit from above with a glassy rim, carrying an SF Symbol.
 /// On macOS 26 and later the symbol uses SF Symbols 7's gradient rendering, as Apple's apps do.
+/// An icon the way Apple's own apps draw them: the SF Symbol itself, in the item's colour with Apple's hierarchical shading.
+/// Small icons are the bare symbol (as in Finder's sidebar); larger ones sit in a quiet tinted well. No gloss, no shadow.
 struct IconTile: View {
     let symbol: String
     let color: Color
     var size: CGFloat = 24
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-        ZStack {
-            shape.fill(color)
-            // Light from above, shade below.
-            shape.fill(LinearGradient(stops: [.init(color: .white.opacity(0.30), location: 0), .init(color: .white.opacity(0.04), location: 0.5),
-                                              .init(color: .black.opacity(0.20), location: 1)], startPoint: .top, endPoint: .bottom))
-            // The upper-left glow where glass catches the light.
-            shape.fill(RadialGradient(colors: [.white.opacity(0.26), .clear], center: UnitPoint(x: 0.22, y: 0), startRadius: 0, endRadius: size * 0.75))
-            TileSymbol(symbol: symbol, size: size)
-        }
-        .frame(width: size, height: size)
-        .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.6), .white.opacity(0.05), .white.opacity(0.22)], startPoint: .top, endPoint: .bottom),
-                                    lineWidth: max(0.6, size * 0.03)))
-        .shadow(color: color.opacity(0.35), radius: size * 0.15, y: size * 0.07)
-    }
-}
-
-private struct TileSymbol: View {
-    let symbol: String
-    let size: CGFloat
-    var body: some View {
         let glyph = Image(systemName: symbol)
-            .font(.system(size: size * 0.48, weight: .semibold))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.22), radius: size * 0.025, y: size * 0.025)
-        if #available(macOS 26.0, *) {
-            glyph.symbolColorRenderingMode(.gradient)
+            .symbolRenderingMode(.hierarchical)
+            .font(.system(size: size * (size >= 30 ? 0.5 : 0.72), weight: .medium))
+            .foregroundStyle(color)
+            .frame(width: size, height: size)
+        if size >= 30 {
+            glyph.background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(color.opacity(0.13)))
         } else {
             glyph
         }
@@ -105,9 +87,7 @@ struct PrimaryButtonStyle: ButtonStyle {
                 label.background(Capsule().fill(Theme.accent)).glassEffect(.regular.interactive(), in: .capsule)
             } else {
                 label
-                    .background(Capsule().fill(Theme.gradient))
-                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-                    .shadow(color: Theme.accent.opacity(enabled ? 0.45 : 0), radius: 10, y: 3)
+                    .background(Capsule().fill(Theme.accent))
             }
         }
         .opacity(enabled ? (configuration.isPressed ? 0.82 : 1) : 0.4)
@@ -145,7 +125,7 @@ struct Card<Content: View>: View {
         content
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentSurface(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contentSurface(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -218,7 +198,7 @@ extension View {
 struct ShoreLabel: View {
     let text: String
     var body: some View {
-        Text(text).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.faint).textCase(nil)
+        Text(text.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(0.9).foregroundStyle(Theme.faint)
     }
 }
 

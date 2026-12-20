@@ -39,9 +39,8 @@ struct ExportSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 14) {
                 IconTile(symbol: "square.and.arrow.down.fill", color: Theme.accent, size: 46)
-                    .shadow(color: Theme.accent.opacity(0.4), radius: 10, y: 4)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(request.title).font(.system(size: 19, weight: .bold, design: .rounded))
+                    Text(request.title).font(.system(size: 19, weight: .bold))
                     Text("\(Fmt.bytes(totalBytes)) to copy. Nothing is removed from your \(m.deviceKind).")
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -261,7 +260,7 @@ struct ExportSheet: View {
 
     private func sectionTitle(_ n: String, _ text: String) -> some View {
         HStack(spacing: 8) {
-            Text(n).font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(.white)
+            Text(n).font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
                 .frame(width: 20, height: 20).background(Circle().fill(Theme.gradient))
             Text(text).font(.system(size: 13, weight: .semibold))
         }
@@ -360,7 +359,7 @@ struct SummarySheet: View {
             }
             .animation(.spring(response: 0.5, dampingFraction: 0.7), value: shown)
             VStack(spacing: 5) {
-                Text(title).font(.system(size: 22, weight: .bold, design: .rounded)).multilineTextAlignment(.center)
+                Text(title).font(.system(size: 22, weight: .bold)).multilineTextAlignment(.center)
                 Text(subtitle).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -446,7 +445,7 @@ struct SummarySheet: View {
 
     private func stat(_ n: Int, _ label: String, _ color: Color, _ order: Int) -> some View {
         VStack(spacing: 2) {
-            Text(Fmt.count(shown ? n : 0)).font(.system(size: 22, weight: .bold, design: .rounded)).monospacedDigit().foregroundStyle(color)
+            Text(Fmt.count(shown ? n : 0)).font(.system(size: 22, weight: .bold)).monospacedDigit().foregroundStyle(color)
                 .contentTransition(.numericText())
                 .animation(.easeOut(duration: 0.7).delay(0.25 + 0.08 * Double(order)), value: shown)
             Text(label).font(.caption).foregroundStyle(.secondary)
@@ -481,7 +480,7 @@ struct AndroidWirelessSheet: View {
             HStack(spacing: 12) {
                 IconTile(symbol: "wifi", color: .green, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Android over Wi-Fi").font(.system(size: 18, weight: .bold, design: .rounded))
+                    Text("Android over Wi-Fi").font(.system(size: 18, weight: .bold))
                     Text("On the phone: Settings › Developer options › Wireless debugging (Android 11 or later).").font(.callout).foregroundStyle(.secondary)
                 }
             }

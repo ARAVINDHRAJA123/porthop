@@ -51,14 +51,14 @@ struct StatusView: View {
             LinkLoader(device: m.deviceName, symbol: m.isIPad ? "ipad" : "iphone", organising: msg.hasPrefix("Organising"))
         case .noDevice where m.isRestarting:
             hero("arrow.clockwise", rings: true)
-            Text("\(m.deviceName) is restarting").font(.system(size: 30, weight: .bold, design: .rounded))
+            Text("\(m.deviceName) is restarting").font(.system(size: 30, weight: .bold))
             Text("It will appear here again by itself in a minute or two. If it asks, unlock it and tap Trust.")
                 .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
             waiting("Waiting for it to come back")
         case .noDevice:
             hero("cable.connector", rings: true)
             VStack(spacing: 6) {
-                Text(m.tools?.adb != nil ? "Connect your iPhone, iPad or Android" : "Connect your iPhone or iPad").font(.system(size: 30, weight: .bold, design: .rounded))
+                Text(m.tools?.adb != nil ? "Connect your iPhone, iPad or Android" : "Connect your iPhone or iPad").font(.system(size: 30, weight: .bold))
                 Text("Copy photos and videos to your Mac or an external drive over USB.").font(.title3).foregroundStyle(.secondary)
             }
             HStack(spacing: 14) {
@@ -72,12 +72,12 @@ struct StatusView: View {
             waiting("Waiting for a device — it will appear here automatically")
         case .needsTrust(let msg):
             hero("lock.iphone", rings: true)
-            Text("Unlock and Trust").font(.system(size: 30, weight: .bold, design: .rounded))
+            Text("Unlock and Trust").font(.system(size: 30, weight: .bold))
             Text(msg).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 520)
             waiting("Checking again every few seconds")
         case .toolsMissing:
             hero("shippingbox.fill", rings: false)
-            Text("A part of the app is missing").font(.system(size: 30, weight: .bold, design: .rounded))
+            Text("A part of the app is missing").font(.system(size: 30, weight: .bold))
             Text("The built-in device tools were not found. Rebuild the app, or install them with Homebrew in Terminal:")
                 .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 560)
             HStack(spacing: 10) {
@@ -92,7 +92,7 @@ struct StatusView: View {
             waiting("Checking again every few seconds")
         case .catalogError(let msg):
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 52)).foregroundStyle(.orange)
-            Text("Can't read this photo library").font(.system(size: 30, weight: .bold, design: .rounded))
+            Text("Can't read this photo library").font(.system(size: 30, weight: .bold))
             Text(msg).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 560)
             Text("Nothing on the device was changed.").font(.callout).foregroundStyle(.secondary)
             Button("Try Again") { m.connect(silent: false) }.buttonStyle(PrimaryButtonStyle())
@@ -125,7 +125,7 @@ struct StatusView: View {
                 HStack {
                     Image(systemName: symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.gradient)
                     Spacer()
-                    Text("\(n)").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(.secondary)
+                    Text("\(n)").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
                         .frame(width: 22, height: 22).background(Circle().fill(Color.primary.opacity(0.08)))
                 }
                 Text(title).font(.headline)

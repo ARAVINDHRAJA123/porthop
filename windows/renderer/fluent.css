@@ -1,0 +1,97 @@
+/* PortHop on Windows: Windows 11's own look (Fluent). Loaded after style.css and overrides its Material tokens and shapes:
+   Segoe UI Variable, Segoe Fluent Icons (icons.js), 4 px controls and 8 px cards with hairline strokes, the system accent
+   colour, and Mica behind the window on Windows 11. Animations only move, scale or fade (compositor work), so they keep
+   up with 120 Hz screens. */
+:root {
+  --ph-font: 'Segoe UI Variable Text', 'Segoe UI', 'Roboto Flex', system-ui, sans-serif;
+  --ph-display: 'Segoe UI Variable Display', 'Segoe UI', 'Roboto Flex', system-ui, sans-serif;
+  --ph-mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
+  --ph-ease: cubic-bezier(0, 0, 0, 1);            /* Fluent "decelerate" */
+  --ph-fast: 167ms; --ph-normal: 250ms; --ph-slow: 333ms;
+  --spatial: var(--ph-normal) var(--ph-ease); --spatial-fast: var(--ph-fast) var(--ph-ease); --effects: var(--ph-fast) linear;
+  --r-xs: 4px; --r-sm: 4px; --r-md: 4px; --r-lg: 8px; --r-lg-up: 8px; --r-xl: 8px; --r-xl-up: 8px; --r-xxl: 8px;
+  --ph-stroke: rgba(0, 0, 0, .0578); --ph-stroke-strong: rgba(0, 0, 0, .1622); --ph-control: rgba(255, 255, 255, .7); --ph-control-hover: rgba(249, 249, 249, .5);
+  --md-primary: var(--ph-accent, #005fb8); --md-on-primary: #ffffff; --md-primary-container: color-mix(in srgb, var(--md-primary) 14%, #ffffff); --md-on-primary-container: color-mix(in srgb, var(--md-primary) 70%, #000000);
+  --md-secondary: #5d5d5d; --md-on-secondary: #ffffff; --md-secondary-container: var(--ph-control); --md-on-secondary-container: rgba(0, 0, 0, .896);
+  --md-tertiary: #6b4fa0; --md-on-tertiary: #ffffff; --md-tertiary-container: #ece6f6; --md-on-tertiary-container: #3b2363;
+  --md-surface: #f3f3f3; --md-surface-dim: #ebebeb; --md-surface-bright: #ffffff; --md-surface-container-lowest: #ffffff; --md-surface-container-low: #f9f9f9;
+  --md-surface-container: #fbfbfb; --md-surface-container-high: #ffffff; --md-surface-container-highest: #ffffff;
+  --md-on-surface: rgba(0, 0, 0, .896); --md-on-surface-variant: rgba(0, 0, 0, .606); --md-outline: rgba(0, 0, 0, .446); --md-outline-variant: rgba(0, 0, 0, .0803);
+  --md-success: #0f7b0f; --md-on-success: #ffffff; --md-success-container: #dff6dd; --md-on-success-container: #0e5a0e;
+  --md-warning: #9d5d00; --md-on-warning: #ffffff; --md-warning-container: #fff4ce; --md-on-warning-container: #5c3a00;
+  --md-error: #c42b1c; --md-on-error: #ffffff; --md-error-container: #fde7e9; --md-on-error-container: #8a1c12;
+  --md-inverse-surface: #2b2b2b; --md-inverse-on-surface: #ffffff; --md-inverse-primary: #60cdff; --md-scrim: #000000; --md-shadow: #000000;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ph-stroke: rgba(255, 255, 255, .0698); --ph-stroke-strong: rgba(255, 255, 255, .093); --ph-control: rgba(255, 255, 255, .0605); --ph-control-hover: rgba(255, 255, 255, .0837);
+    --md-primary: var(--ph-accent-dark, #60cdff); --md-on-primary: #000000; --md-primary-container: color-mix(in srgb, var(--md-primary) 22%, #202020); --md-on-primary-container: color-mix(in srgb, var(--md-primary) 45%, #ffffff);
+    --md-secondary: #c5c5c5; --md-secondary-container: var(--ph-control); --md-on-secondary-container: #ffffff;
+    --md-tertiary-container: #3a2d55; --md-on-tertiary-container: #e8ddf7;
+    --md-surface: #202020; --md-surface-dim: #1c1c1c; --md-surface-bright: #3a3a3a; --md-surface-container-lowest: #1c1c1c; --md-surface-container-low: #272727;
+    --md-surface-container: #2b2b2b; --md-surface-container-high: #2f2f2f; --md-surface-container-highest: #383838;
+    --md-on-surface: #ffffff; --md-on-surface-variant: rgba(255, 255, 255, .786); --md-outline: rgba(255, 255, 255, .544); --md-outline-variant: rgba(255, 255, 255, .0837);
+    --md-success: #6ccb5f; --md-success-container: #1f3b1d; --md-on-success-container: #b8f0ad;
+    --md-warning: #fce100; --md-warning-container: #433519; --md-on-warning-container: #ffe7a3;
+    --md-error: #ff99a4; --md-error-container: #442726; --md-on-error-container: #ffd5d9;
+    --md-inverse-surface: #f3f3f3; --md-inverse-on-surface: #1a1a1a; --md-inverse-primary: #005fb8;
+  }
+}
+:root[data-theme="dark"] {
+  --ph-stroke: rgba(255, 255, 255, .0698); --ph-stroke-strong: rgba(255, 255, 255, .093); --ph-control: rgba(255, 255, 255, .0605); --ph-control-hover: rgba(255, 255, 255, .0837);
+  --md-primary: var(--ph-accent-dark, #60cdff); --md-on-primary: #000000; --md-primary-container: color-mix(in srgb, var(--md-primary) 22%, #202020); --md-on-primary-container: color-mix(in srgb, var(--md-primary) 45%, #ffffff);
+  --md-secondary: #c5c5c5; --md-secondary-container: var(--ph-control); --md-on-secondary-container: #ffffff;
+  --md-tertiary-container: #3a2d55; --md-on-tertiary-container: #e8ddf7;
+  --md-surface: #202020; --md-surface-dim: #1c1c1c; --md-surface-bright: #3a3a3a; --md-surface-container-lowest: #1c1c1c; --md-surface-container-low: #272727;
+  --md-surface-container: #2b2b2b; --md-surface-container-high: #2f2f2f; --md-surface-container-highest: #383838;
+  --md-on-surface: #ffffff; --md-on-surface-variant: rgba(255, 255, 255, .786); --md-outline: rgba(255, 255, 255, .544); --md-outline-variant: rgba(255, 255, 255, .0837);
+  --md-success: #6ccb5f; --md-success-container: #1f3b1d; --md-on-success-container: #b8f0ad;
+  --md-warning: #fce100; --md-warning-container: #433519; --md-on-warning-container: #ffe7a3;
+  --md-error: #ff99a4; --md-error-container: #442726; --md-on-error-container: #ffd5d9;
+  --md-inverse-surface: #f3f3f3; --md-inverse-on-surface: #1a1a1a; --md-inverse-primary: #005fb8;
+}
+/* Mica: Windows draws the wallpaper-tinted material; the page lets it through. */
+html.mica, html.mica body { background: transparent !important; }
+
+/* Type: Segoe UI Variable everywhere (icons keep their own font). */
+body, body *:not(text):not(code):not(kbd) { font-family: var(--ph-font) !important; font-stretch: normal !important; }
+h1 { font: 600 28px/36px var(--ph-display) !important; letter-spacing: 0; }
+h2 { font: 600 20px/28px var(--ph-display) !important; }
+h3 { font: 600 14px/20px var(--ph-font) !important; letter-spacing: 0; }
+.label, .pop-head, .ph-section { font: 600 11px/16px var(--ph-font) !important; letter-spacing: .08em; text-transform: uppercase; color: var(--md-on-surface-variant); }
+.badge, .pill, .bk-stats, .bk-ring span, .kv b, .num { font-variant-numeric: tabular-nums; }
+
+/* Controls: 4 px corners, a hairline edge, the accent only where it means "do this". */
+.btn, .chip, .tb-btn, .split-main, .split-menu, .badge, .dest-pick, .choose, .search, .groups input, .rowsearch, .g, .actionbar, .pop-item { border-radius: 4px !important; }
+.choose { height: 48px; border-radius: 8px !important; }
+.btn { height: 32px; padding: 0 12px; font-weight: 400 !important; font-size: 14px !important; background: var(--md-secondary-container); border: 1px solid var(--ph-stroke-strong);
+  transition: background var(--ph-fast) linear, transform var(--ph-fast) var(--ph-ease); }
+.btn:hover:not(:disabled) { background: var(--ph-control-hover); }
+.btn:active:not(:disabled) { transform: scale(.98); border-radius: 4px !important; }
+.btn.primary { background: var(--md-primary); color: var(--md-on-primary); border-color: transparent; font-weight: 600 !important; }
+.btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--md-primary) 90%, var(--md-surface)); }
+.btn::after, .chip::after, .tb-btn::after, .split-main::after, .split-menu::after { border-radius: inherit; }
+.tb-btn { width: 36px; height: 36px; }
+.ask { height: 36px; border-radius: 4px !important; border: 1px solid var(--ph-stroke-strong); border-bottom-color: var(--md-outline); }
+.ask:focus-within { box-shadow: none !important; border-bottom: 2px solid var(--md-primary); }
+input[type="text"], input[type="password"], input[type="search"], .search, .rowsearch { border-radius: 4px !important; }
+.search:focus, .rowsearch:focus, .groups input:focus { box-shadow: inset 0 -2px 0 var(--md-primary) !important; }
+
+/* Surfaces: 8 px cards with a hairline, no decorative shapes. */
+.card, .step, .pile, .dest, .hero-card, .banner, .sheet, .popover, .ask-panel, .channel.active .chan-body, .bk-item { border-radius: 8px !important; }
+.card, .step, .pile, .dest, .hero-card, .bk-hero { border: 1px solid var(--ph-stroke); }
+.sheet, .popover, .ask-panel { border: 1px solid var(--ph-stroke-strong); box-shadow: 0 8px 16px rgba(0, 0, 0, .14), 0 0 2px rgba(0, 0, 0, .12) !important; }
+.pulse i, .hero, .hero-ic, .tile, .tile.big, .dest-ic, .card.backups .tile, .hopper, .flight, .head .big, .banner-ic, .num, .banner::before, .banner::after { clip-path: none !important; }
+.hero, .hero-ic, .tile.big, .dest-ic, .card.backups .tile, .head .big, .banner-ic, .flight { border-radius: 8px !important; }
+.pulse i, .hopper, .num { border-radius: 50% !important; }
+.hero { animation: ph-float 6s ease-in-out infinite !important; }
+.hero-card:hover .hero-ic, .pile:hover .tile.big, .dest:hover .dest-ic, .dest.targeted .dest-ic { transform: translateY(-2px) !important; }
+.banner::before, .banner::after { display: none; }
+.dest.targeted { transform: scale(1.02); box-shadow: 0 0 0 2px var(--md-primary) !important; }
+@keyframes ph-float { 50% { transform: translateY(-4px); } }
+@keyframes md-sheet { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+
+@media (prefers-reduced-motion: reduce) { *, ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 1ms !important; transition-duration: 1ms !important; } }
+
+/* Icons from Segoe Fluent Icons sit in the same box as the drawn ones. */
+svg.fl { fill: currentColor; overflow: visible; }

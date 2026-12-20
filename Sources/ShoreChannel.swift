@@ -20,7 +20,7 @@ struct ChannelView: View {
                 VStack(spacing: 8) {
                     Text(m.isStopping ? "Stopping…" : "Hopping to \(destinationName ?? "your Mac")").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
                         .multilineTextAlignment(.center)
-                    Text("\(Fmt.count(p.shownCount)) of \(Fmt.count(p.total))").font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(Theme.text)
+                    Text("\(Fmt.count(p.shownCount)) of \(Fmt.count(p.total))").font(.system(size: 26, weight: .bold)).foregroundStyle(Theme.text)
                         .monospacedDigit().contentTransition(.numericText())
                     GlowProgressBar(fraction: p.fraction).frame(width: 150)
                     Text(detail(p)).font(.caption).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).monospacedDigit()
@@ -77,7 +77,7 @@ struct ChannelArc: View {
     let active: Bool
     var body: some View {
         if active {
-            TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in arc(phase: ctx.date.timeIntervalSinceReferenceDate) }
+            TimelineView(.animation) { ctx in arc(phase: ctx.date.timeIntervalSinceReferenceDate) }
         } else {
             arc(phase: nil)
         }

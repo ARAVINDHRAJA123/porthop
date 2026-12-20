@@ -270,7 +270,7 @@ struct BackupDataView: View {
             HStack(spacing: 14) {
                 IconTile(symbol: kind.symbol, color: kind.color, size: 46)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(kind.title).font(.system(size: 24, weight: .bold, design: .rounded))
+                    Text(kind.title).font(.system(size: 24, weight: .bold))
                     Text(m.dataSource.isEmpty ? "Read from your latest backup. Nothing on the device or in the backup is changed." : "\(m.dataSource). Nothing in it is changed.")
                         .font(.callout).foregroundStyle(.secondary).lineLimit(2)
                 }

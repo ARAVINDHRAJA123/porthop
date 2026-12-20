@@ -7,16 +7,18 @@ private struct GlideModifier: ViewModifier {
     let progress: Double   // 0 = fully hidden, 1 = in place
     let rise: CGFloat
     func body(content: Content) -> some View {
+        // Only opacity, scale and offset: the compositor moves the page as one layer, so this runs at the display's full
+        // rate (120 Hz on ProMotion) instead of redrawing a blur every frame.
         content
+            .compositingGroup()
             .opacity(progress)
-            .blur(radius: (1 - progress) * 14)
-            .scaleEffect(0.975 + 0.025 * progress)
+            .scaleEffect(0.985 + 0.015 * progress, anchor: .top)
             .offset(y: (1 - progress) * rise)
     }
 }
 
 extension AnyTransition {
-    /// Incoming screens rise into focus; outgoing ones blur away. Turn off under View ▸ Animated Screen Transitions.
+    /// Incoming screens hop up into place; outgoing ones sink and fade. Turn off under View ▸ Animated Screen Transitions.
     static var glide: AnyTransition {
         .asymmetric(
             insertion: .modifier(active: GlideModifier(progress: 0, rise: 18), identity: GlideModifier(progress: 1, rise: 18)),
@@ -51,7 +53,7 @@ struct DeviceView: View {
                 HStack(spacing: 18) {
                     Image(systemName: m.isIPad ? "ipad" : (m.isAndroid ? "smartphone" : "iphone")).font(.system(size: 52, weight: .light)).foregroundStyle(.white)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(m.deviceName).font(.system(size: 28, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                        Text(m.deviceName).font(.system(size: 28, weight: .bold)).foregroundStyle(.white)
                         Text("\(m.details.modelName) · \(m.osName) \(m.details.iosVersion) · \(m.device?.isNetwork == true ? "Wi-Fi" : "USB")")
                             .font(.title3).foregroundStyle(.white.opacity(0.85))
                     }
@@ -67,7 +69,7 @@ struct DeviceView: View {
                             HStack(spacing: 16) {
                                 ZStack {
                                     Ring(fraction: Double(m.details.batteryPercent ?? 0) / 100, color: (m.details.batteryPercent ?? 100) < 20 ? .red : .green)
-                                    Text(m.details.batteryPercent.map { "\($0)%" } ?? "—").font(.system(size: 15, weight: .bold, design: .rounded)).monospacedDigit()
+                                    Text(m.details.batteryPercent.map { "\($0)%" } ?? "—").font(.system(size: 15, weight: .bold)).monospacedDigit()
                                 }
                                 .frame(width: 70, height: 70)
                                 VStack(alignment: .leading, spacing: 6) {

@@ -65,9 +65,8 @@ struct BackupView: View {
     private var header: some View {
         HStack(spacing: 14) {
             IconTile(symbol: "clock.arrow.circlepath", color: .orange, size: 46)
-                .shadow(color: Color.orange.opacity(0.4), radius: 10, y: 4)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Backups").font(.system(size: 26, weight: .bold, design: .rounded))
+                Text("Backups").font(.system(size: 26, weight: .bold))
                 Text("A complete copy of \(m.deviceName) on this Mac: messages, apps and their data, settings and photos. Restore it onto this \(kind) or a new one.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if m.smartAlbums.isEmpty && !m.isAndroid, let w = m.catalogWarnings.first {
@@ -94,7 +93,7 @@ struct BackupView: View {
                 BackupFlow(kind: kind, running: m.backupRunning && !m.restoring, reverse: m.restoring, waiting: m.backupWaiting)
                     .frame(width: 230, height: 110)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(heroTitle).font(.system(size: 20, weight: .bold, design: .rounded)).fixedSize(horizontal: false, vertical: true)
+                    Text(heroTitle).font(.system(size: 20, weight: .bold)).fixedSize(horizontal: false, vertical: true)
                     Text(heroSubtitle).font(.callout).foregroundStyle(m.backupWaiting ? Theme.warning : .secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -105,12 +104,12 @@ struct BackupView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(LinearGradient(colors: [(m.backupWaiting ? Color.orange : Theme.accent).opacity(m.backupRunning ? 0.16 : 0.08), Theme.surface],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-        )
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Theme.line.opacity(0.6), lineWidth: 0.5))
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.surface))
+        .overlay(alignment: .top) {
+            Rectangle().fill(m.backupWaiting ? Color.orange : Theme.accent).frame(height: m.backupRunning ? 3 : 0).opacity(0.9)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.line.opacity(0.6), lineWidth: 0.5))
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: m.backupRunning)
         .animation(.easeInOut, value: m.backupWaiting)
     }
@@ -558,23 +557,28 @@ struct BackupFlow: View {
     var body: some View {
         HStack(spacing: 0) {
             end(kind == "iPad" ? "ipad" : (kind == "iPhone" ? "iphone" : "smartphone"), Theme.accent)
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: !(running || reverse) && !waiting)) { ctx in
+            TimelineView(.animation(minimumInterval: nil, paused: !(running || reverse) && !waiting)) { ctx in
+                // PortHop's hop: a dotted arc between the two, with pieces of the backup hopping across it.
                 Canvas { g, size in
-                    let y = size.height / 2
-                    var line = Path(); line.move(to: CGPoint(x: 4, y: y)); line.addLine(to: CGPoint(x: size.width - 4, y: y))
-                    g.stroke(line, with: .color(Color.primary.opacity(0.12)), style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: waiting ? [4, 6] : []))
+                    let a = CGPoint(x: 6, y: size.height * 0.62), b = CGPoint(x: size.width - 6, y: size.height * 0.62)
+                    let c = CGPoint(x: size.width / 2, y: -size.height * 0.25)
+                    func at(_ t: CGFloat) -> CGPoint {
+                        CGPoint(x: (1 - t) * (1 - t) * a.x + 2 * (1 - t) * t * c.x + t * t * b.x, y: (1 - t) * (1 - t) * a.y + 2 * (1 - t) * t * c.y + t * t * b.y)
+                    }
+                    var arc = Path(); arc.move(to: a); arc.addQuadCurve(to: b, control: c)
+                    let tint: Color = waiting ? .orange : Theme.accent
+                    g.stroke(arc, with: .color(tint.opacity(running || reverse || waiting ? 0.5 : 0.25)),
+                             style: StrokeStyle(lineWidth: 2.2, lineCap: .round, dash: waiting ? [5, 7] : [1, 8]))
                     let t = ctx.date.timeIntervalSinceReferenceDate
                     if waiting {
-                        let a = 0.35 + 0.35 * sin(t * 3)
-                        g.fill(Path(ellipseIn: CGRect(x: size.width / 2 - 7, y: y - 7, width: 14, height: 14)), with: .color(Color.orange.opacity(a)))
+                        let p = at(0.5), r = 6 + 2 * sin(t * 3.2)
+                        g.fill(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)), with: .color(Color.orange.opacity(0.55 + 0.35 * sin(t * 3.2))))
                     } else if running || reverse {
-                        for i in 0..<6 {
-                            var f = (t * 0.55 + Double(i) / 6).truncatingRemainder(dividingBy: 1)
+                        for i in 0..<4 {
+                            var f = CGFloat((t * 0.5 + Double(i) / 4).truncatingRemainder(dividingBy: 1))
                             if reverse { f = 1 - f }
-                            let x = 4 + f * (size.width - 8)
-                            let r = 3.5 + 1.5 * sin(f * .pi)
-                            g.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)),
-                                   with: .color(Theme.accent.opacity(0.35 + 0.65 * sin(f * .pi))))
+                            let p = at(f), fade = sin(f * .pi)
+                            g.fill(Path(roundedRect: CGRect(x: p.x - 7, y: p.y - 5, width: 14, height: 10), cornerRadius: 2.5), with: .color(Theme.accent.opacity(0.25 + 0.75 * fade)))
                         }
                     }
                 }
@@ -585,9 +589,8 @@ struct BackupFlow: View {
     }
 
     private func end(_ symbol: String, _ color: Color) -> some View {
-        Image(systemName: symbol).font(.system(size: 40, weight: .light)).foregroundStyle(color)
+        Image(systemName: symbol).symbolRenderingMode(.hierarchical).font(.system(size: 38, weight: .light)).foregroundStyle(color)
             .frame(width: 64, height: 64)
-            .background(Circle().fill(color.opacity(0.12)))
     }
 }
 
@@ -600,7 +603,7 @@ struct ProgressRing: View {
                 .stroke(Theme.gradient, style: StrokeStyle(lineWidth: 8, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .animation(.easeOut(duration: 0.4), value: fraction)
-            Text("\(Int(fraction * 100))%").font(.system(size: 17, weight: .bold, design: .rounded)).monospacedDigit()
+            Text("\(Int(fraction * 100))%").font(.system(size: 17, weight: .bold)).monospacedDigit()
                 .contentTransition(.numericText())
         }
     }
@@ -610,7 +613,7 @@ struct ProgressRing: View {
 struct IndeterminateBar: View {
     var color: Color = Theme.accent
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+        TimelineView(.animation) { ctx in
             GeometryReader { geo in
                 let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
                 ZStack(alignment: .leading) {

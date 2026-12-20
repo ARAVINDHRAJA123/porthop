@@ -32,7 +32,7 @@ struct ProView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("PortHop Pro").font(.system(size: 26, weight: .bold, design: .rounded))
+                Text("PortHop Pro").font(.system(size: 26, weight: .bold))
                 Text(Licence.describe(m.licence)).font(.callout).foregroundStyle(m.isPro ? Theme.success : .secondary)
                 Card {
                     VStack(alignment: .leading, spacing: 10) {
@@ -143,7 +143,7 @@ struct VaultView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Vault").font(.system(size: 22, weight: .bold, design: .rounded))
+                Text("Vault").font(.system(size: 22, weight: .bold))
                 if let root = m.vaultRoot {
                     Text(m.vaultReachable ? "\(root.path) · \(Fmt.count(m.vaultStatus.objects)) files · \(Fmt.bytes(m.vaultStatus.bytes)) · \(m.vaultStatus.snapshots.count) snapshot\(m.vaultStatus.snapshots.count == 1 ? "" : "s")" : root.path)
                         .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -328,7 +328,7 @@ struct TuneUpView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Tune-up").font(.system(size: 22, weight: .bold, design: .rounded))
+                    Text("Tune-up").font(.system(size: 22, weight: .bold))
                     Text(m.tuneProfile?.name ?? (m.tuneState == nil ? "Measures the phone, switches off ad and extra apps, and undoes it all in one click." :
                             "PortHop has no profile for \(m.tuneState?.manufacturer ?? "this phone") yet. Measuring works; switching apps off is for Xiaomi, Redmi and POCO phones for now."))
                         .font(.callout).foregroundStyle(.secondary)
@@ -404,10 +404,10 @@ struct TuneUpView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.caption).foregroundStyle(.secondary)
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(before.map(f) ?? "—").font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
+                    Text(before.map(f) ?? "—").font(.system(size: 18, weight: .semibold)).monospacedDigit()
                     if let after {
                         Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary)
-                        Text(f(after)).font(.system(size: 18, weight: .semibold, design: .rounded)).foregroundStyle(Theme.success).monospacedDigit()
+                        Text(f(after)).font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.success).monospacedDigit()
                     }
                 }
             }

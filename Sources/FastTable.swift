@@ -307,7 +307,7 @@ struct FilesView: View {
             HStack(spacing: 14) {
                 IconTile(symbol: isApp && !m.isAndroid ? "app.fill" : "folder.fill", color: m.isAndroid ? .green : (isApp ? .mint : .gray), size: 46)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 24, weight: .bold, design: .rounded))
+                    Text(title).font(.system(size: 24, weight: .bold))
                     Text(m.isAndroid ? "Everything in the device's shared storage: Camera (DCIM), Pictures, Download and more. Drag files in, or copy them out to your Mac."
                          : isApp ? "Files you add here appear inside \(title) on your \(m.deviceKind). Drag files in, or copy them out to your Mac."
                                : "The media area iOS shares over USB. You can copy from here to your Mac, but not add to it. For photos, use the albums on the left.")

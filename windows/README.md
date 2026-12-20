@@ -2,7 +2,7 @@
 
 Copies photos, videos and files between an iPhone, iPad or Android device and a Windows PC over USB. It is the Windows edition of the Mac app in this repository and does the same things.
 
-It follows Material 3 Expressive: colours generated from PortHop's blue with Google's Material colour library (`tools/make-theme.mjs` writes `renderer/theme.css`), expressive shapes that morph on hover and press, a wavy progress bar, spring-based motion, the Roboto Flex font (SIL Open Font Licence, `renderer/fonts/OFL.txt`) and Google's Material Symbols icons (Apache 2.0, `renderer/icons-LICENSE.txt`; `tools/fetch-icons.mjs` writes `renderer/icons.js` from Google's repository at a fixed commit).
+It looks like a Windows 11 app: `renderer/fluent.css` lays Windows' Fluent design over the base styles (`renderer/style.css`, `renderer/theme.css`): Segoe UI Variable, Windows' own Segoe Fluent Icons font (Segoe MDL2 Assets on Windows 10), 4 px controls and 8 px cards with hairline edges, the user's Windows accent colour and Mica on Windows 11. Where the icon font isn't installed (on a Mac, while developing) the drawn Material Symbols icons stand in (Apache 2.0, `renderer/icons-LICENSE.txt`), and Roboto Flex stands in for Segoe UI (SIL Open Font Licence, `renderer/fonts/OFL.txt`). Animations only move, scale or fade, so they keep up with 120 Hz screens.
 
 STATUS: built and tested on a Mac against simulated devices. It has NOT yet been run on a real Windows PC. Treat the first run as a test.
 

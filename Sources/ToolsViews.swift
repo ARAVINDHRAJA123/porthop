@@ -215,7 +215,7 @@ struct ScreenView: View {
         VStack(spacing: 14) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(m.deviceName) screen").font(.system(size: 22, weight: .bold, design: .rounded))
+                    Text("\(m.deviceName) screen").font(.system(size: 22, weight: .bold))
                     Text(m.isAndroid ? "Live over USB. Click to tap, drag to swipe." : "Live over USB, the way QuickTime Player shows it.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -283,7 +283,7 @@ struct AppsView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Apps on \(m.deviceName)").font(.system(size: 22, weight: .bold, design: .rounded))
+                    Text("Apps on \(m.deviceName)").font(.system(size: 22, weight: .bold))
                     Text(m.appsLoaded ? "\(Fmt.count(m.installedApps.count)) apps you installed" : "Reading the app list…").font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -301,7 +301,7 @@ struct AppsView: View {
             List(shown) { app in
                 HStack(spacing: 12) {
                     Text(String(app.name.prefix(1)).uppercased())
-                        .font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                        .font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 34, height: 34).background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.color(for: app.id)))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(app.name).font(.system(size: 13, weight: .medium))
@@ -356,7 +356,7 @@ struct MusicView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Music & Ringtones").font(.system(size: 22, weight: .bold, design: .rounded))
+                    Text("Music & Ringtones").font(.system(size: 22, weight: .bold))
                     Text(summary).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -508,7 +508,7 @@ struct SpywareView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Spyware check").font(.system(size: 26, weight: .bold, design: .rounded))
+                    Text("Spyware check").font(.system(size: 26, weight: .bold))
                     Text("Looks for traces of known spyware: the websites, programs, accounts and apps that investigators at Amnesty International, Citizen Lab and others have published for Pegasus, Predator, stalkerware and more. "
                          + (m.isAndroid ? "An Android phone is checked live over USB; nothing is installed or changed on it." : "An iPhone is checked through its newest backup, so nothing on the iPhone is touched."))
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

@@ -14,7 +14,7 @@ struct DeviceHero: View {
             HStack(spacing: 14) {
                 IconTile(symbol: m.isIPad ? "ipad" : (m.isAndroid ? "smartphone" : "iphone"), color: Theme.accent, size: 52)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(m.deviceName).font(.system(size: 18, weight: .bold, design: .rounded)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(m.deviceName).font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
                     Text("\(d.modelName) · \(m.osName) \(d.iosVersion) · \(m.device?.isNetwork == true ? "Wi-Fi" : "USB")")
                         .font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
                     if d.totalDiskBytes > 0 {
@@ -33,7 +33,7 @@ struct DeviceHero: View {
                     ZStack {
                         Ring(fraction: Double(b) / 100, color: b < 20 ? Theme.danger : Theme.success, lineWidth: 4)
                         VStack(spacing: 0) {
-                            Text("\(b)%").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(Theme.text)
+                            Text("\(b)%").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.text)
                             if d.isCharging == true { Image(systemName: "bolt.fill").font(.system(size: 7)).foregroundStyle(Theme.success) }
                         }
                     }
@@ -166,7 +166,7 @@ struct DestinationTile: View {
 
     private var chooser: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(destination.readOnly ? destination.name : "Copy to \(destination.name)").font(.system(size: 15, weight: .bold, design: .rounded))
+            Text(destination.readOnly ? destination.name : "Copy to \(destination.name)").font(.system(size: 15, weight: .bold))
             if destination.readOnly {
                 Text("macOS can't write to this drive (\(destination.detail)). Reformat it as exFAT or APFS to use it.")
                     .font(.callout).foregroundStyle(Theme.secondary).frame(width: 260, alignment: .leading)
@@ -348,7 +348,7 @@ struct SendToAppSheet: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Send \(urls.count) item\(urls.count == 1 ? "" : "s") to which app?").font(.system(size: 18, weight: .bold, design: .rounded))
+            Text("Send \(urls.count) item\(urls.count == 1 ? "" : "s") to which app?").font(.system(size: 18, weight: .bold))
             Text("The files are added to the app's own folder on your \(m.deviceKind). Nothing there is overwritten.")
                 .font(.callout).foregroundStyle(Theme.secondary)
             ScrollView {

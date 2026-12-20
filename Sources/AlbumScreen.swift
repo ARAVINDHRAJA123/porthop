@@ -46,9 +46,8 @@ struct AlbumView: View {
     private var header: some View {
         HStack(spacing: 14) {
             IconTile(symbol: m.currentAlbum?.icon ?? "photo", color: Theme.color(for: m.currentAlbum?.id ?? ""), size: 46)
-                .shadow(color: Theme.color(for: m.currentAlbum?.id ?? "").opacity(0.45), radius: 12, y: 4)
             VStack(alignment: .leading, spacing: 2) {
-                Text(m.currentAlbum?.title ?? "Photos").font(.system(size: 24, weight: .bold, design: .rounded)).foregroundStyle(Theme.text)
+                Text(m.currentAlbum?.title ?? "Photos").font(.system(size: 24, weight: .bold)).foregroundStyle(Theme.text)
                 Text("\(Fmt.count(m.visibleAssets.count)) item\(m.visibleAssets.count == 1 ? "" : "s") · \(Fmt.bytes(m.visibleBytes))\(m.visibleVideoCount > 0 ? " · \(Fmt.count(m.visibleVideoCount)) video\(m.visibleVideoCount == 1 ? "" : "s")" : "")")
                     .font(.callout).foregroundStyle(Theme.secondary).monospacedDigit()
                     .contentTransition(.numericText())
@@ -280,7 +279,7 @@ struct ActionBar: View {
                 Circle().stroke(Color.primary.opacity(0.1), lineWidth: 4)
                 Circle().trim(from: 0, to: p.fraction).stroke(Theme.gradient, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(-90)).animation(.linear(duration: 0.3), value: p.fraction)
-                Text("\(Int(p.fraction * 100))").font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
+                Text("\(Int(p.fraction * 100))").font(.system(size: 11, weight: .bold)).monospacedDigit()
             }
             .frame(width: 38, height: 38)
             VStack(alignment: .leading, spacing: 6) {

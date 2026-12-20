@@ -20,7 +20,7 @@ struct LinkLoader: View {
             }
             VStack(spacing: 6) {
                 Text(organising ? "Almost there" : "Reading \(device)")
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .font(.system(size: 28, weight: .bold))
                     .contentTransition(.opacity)
                 Text("Large libraries can take a minute. Keep \(device) unlocked — nothing on it is changed.")
                     .font(.callout).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)

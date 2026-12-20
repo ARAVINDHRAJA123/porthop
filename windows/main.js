@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, Menu, powerSaveBlocker, nativeTheme, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, powerSaveBlocker, nativeTheme, Notification, systemPreferences } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -699,15 +699,30 @@ function rememberDestination(p) {
 
 // MARK: app
 
+// Windows 11 (22H2 and later) draws Mica behind the window, as its own apps do.
+const MICA = WIN && Number((process.getSystemVersion() || '0.0.0').split('.')[2] || 0) >= 22621;
+
 function createWindow() {
   win = new BrowserWindow({
-    width: 1200, height: 780, minWidth: 940, minHeight: 600, backgroundColor: nativeTheme.shouldUseDarkColors ? '#070e1b' : '#f9f9ff', title: 'PortHop',
+    width: 1200, height: 780, minWidth: 940, minHeight: 600, title: 'PortHop',
+    backgroundColor: MICA ? '#00000000' : (nativeTheme.shouldUseDarkColors ? '#202020' : '#f3f3f3'),
+    ...(MICA ? { backgroundMaterial: 'mica' } : {}),
     autoHideMenuBar: true, show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true,
       additionalArguments: TEST && env.PORTHOP_UI_TEST ? ['--porthop-ui-test=' + env.PORTHOP_UI_TEST] : [] },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
+  // The user's Windows accent colour, and Mica, for the page (renderer/fluent.css).
+  win.webContents.on('did-finish-load', () => {
+    let css = '';
+    try {
+      const a = WIN && systemPreferences.getAccentColor ? systemPreferences.getAccentColor() : '';
+      if (/^[0-9a-f]{6}/i.test(a)) css += `:root { --ph-accent: #${a.slice(0, 6)}; --ph-accent-dark: color-mix(in srgb, #${a.slice(0, 6)} 55%, #ffffff); }`;
+    } catch {}
+    if (MICA) css += 'html, body { background: transparent !important; }';
+    if (css) win.webContents.insertCSS(css);
+  });
   if (TEST && env.PORTHOP_SHOT) win.webContents.on('console-message', (e) => console.log('[page]', e.message, e.lineNumber));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
