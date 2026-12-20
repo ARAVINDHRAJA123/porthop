@@ -55,7 +55,9 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
       --pattern "{year}/{month}"     folders inside <folder>
       --names "{year}-{month}-{day} {hour}.{minute}.{second}"   rename the copies
       --heic-to-jpeg  --edited  --live  --original-names  --no-location  --no-report  --no-dates
-  porthop backup <folder>            a full backup in the same format as Apple's
+  porthop backup <folder> [--wait]   a full backup in the same format as Apple's; --wait waits up to 10 minutes for the
+                                     device to be unlocked and trusted (a broken screen: unlock it with a keyboard)
+  porthop pair                       check that the device trusts this computer, or ask it to (waits up to 2 minutes)
   porthop music <folder>             copy the iPhone's songs and ringtones (Artist/Album/01 Title)
   porthop apps                       the apps installed on the iPhone, iPad or Android phone
   porthop indicators [file.stix2]    download the public spyware indicators (or add a file someone sent you)
@@ -168,6 +170,32 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
   const tools = locateTools(path.join(path.dirname(process.execPath), 'resources'), true);
   if (!tools.hasApple && !tools.adb) fail('The device tools were not found. Run porthop.cmd from the PortHop folder.');
   const found = [...await ios.findDevices(tools), ...await android.findDevices(tools)];
+  // Trust: idevicepair checks the pairing, or asks the device for it (useful when the screen is broken and the device is
+  // unlocked some other way: a keyboard, VoiceOver, an external display).
+  const { run } = require('./core/shell');
+  const paired = async (d) => !!tools.pair && /SUCCESS/.test((await run(tools.pair, ['-u', d.udid, 'validate'], { timeout: 15 })).output);
+  const waitForTrust = async (d, seconds) => {
+    const end = Date.now() + seconds * 1000;
+    let said = '';
+    do {
+      if (await paired(d) && await ios.details(d, tools)) return true;
+      const out = tools.pair ? (await run(tools.pair, ['-u', d.udid, 'pair'], { timeout: 20 })).output : '';
+      if (/SUCCESS/.test(out) && await ios.details(d, tools)) return true;
+      const say = /passcode/.test(out) ? 'Unlock the device (enter its passcode), then it can be paired…'
+        : /trust dialog/.test(out) ? 'Tap Trust on the device (with a keyboard: Tab to Trust, then Space), then enter the passcode…'
+        : 'Waiting for the device to be unlocked and to trust this computer…';
+      if (say !== said) { process.stderr.write(say + '\n'); said = say; }
+      await new Promise((r) => setTimeout(r, 2000));
+    } while (Date.now() < end);
+    return false;
+  };
+  if (command === 'pair' || command === 'trust') {
+    const d = wanted ? found.find((x) => x.udid === wanted) : found.find((x) => x.kind !== 'android');
+    if (!d) fail('No iPhone or iPad is plugged in.', 3);
+    if (await paired(d)) { console.log(`${d.udid} trusts this computer.`); return; }
+    if (!(await waitForTrust(d, 120))) fail('The device didn\'t trust this computer within 2 minutes. Unlock it, tap Trust, and run porthop pair again.', 3);
+    console.log(`${d.udid} now trusts this computer.`); return;
+  }
   if (command === 'devices') {
     const list = [];
     for (const d of found) {
@@ -281,7 +309,9 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
     process.exit(clean ? 0 : 1);
   }
   if (command === 'backup') {
+    const wait = flag('--wait');
     const folder = args[0];
+    if (folder && wait && device.kind !== 'android' && !(await waitForTrust(device, 600))) fail('The device wasn\'t unlocked and trusted within 10 minutes.', 3);
     if (!folder) fail('Usage: porthop backup <folder>');
     process.stderr.write('Backing up… enter the passcode on the device if it asks.\n');
     const problem = await bk.runBackup(device, tools, path.resolve(folder), new Job(), (percent, phase) => { if (percent != null && !json) process.stderr.write(`\r${phase} ${Math.round(percent * 100)}%   `); });

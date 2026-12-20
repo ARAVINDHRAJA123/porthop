@@ -78,7 +78,7 @@ function snapshot() {
     lastHop: settings.lastHop || '', exportDest: S.exportDest || null, update: S.update || null, appleDriverMissing: !!S.appleDriverMissing, androidAlbums: isAndroid() ? (S.androidAlbums || []).slice(0, 12) : [],
     peer: (() => { const p = phoneTools && S.device && !isAndroid() ? phoneTools.peer() : null; return p ? { udid: p.udid, name: S.names[p.udid] || 'Android phone' } : null; })(),
     androidCopied: isAndroid() ? (S.androidCopied || []).length : 0, wifiBackup: !!settings.wifiBackup,
-    canInstallUpdate: !!(phoneTools && phoneTools.canInstallUpdate()), pro: isPro(),
+    canInstallUpdate: !!(phoneTools && phoneTools.canInstallUpdate()), pro: isPro(), noPhotos: !!(S.noPhotos && S.device && !isAndroid()),
   };
 }
 function push() { if (win && !win.isDestroyed()) win.webContents.send('state', snapshot()); }
@@ -133,7 +133,15 @@ async function connect(silent) {
     const dir = path.join(tempRoot, 'catalog');
     fs.rmSync(dir, { recursive: true, force: true });
     const db = await ios.fetchCatalog(device, tools, dir);
-    if (!db) return reset('needsTrust', `${info.name} is connected, but its photo library could not be read. Keep it unlocked and tap Trust if asked.`);
+    // The device trusts this computer but its photo library can't be read (locked, busy, or a new format): everything that
+    // doesn't need the library still works, so a device with a broken screen can still be backed up.
+    const withoutPhotos = (why) => {
+      S.device = device; S.names[device.udid] = info.name; S.noPhotos = true;
+      S.smart = []; S.user = []; S.people = []; S.warnings = [why];
+      S.restartingSince = 0; S.phase = 'ready'; push();
+      ios.apps(device, tools).then((list) => { if (S.device === device) { S.apps = list; push(); } });
+    };
+    if (!db) return withoutPhotos(`${info.name}'s photo library couldn't be read (it may be locked). Backups, device details and files still work; unlock it and choose Refresh for photos.`);
     S.message = 'Organising albums…'; push();
     let cat = loadCatalog(db);
     if (cat.error) {
@@ -144,11 +152,10 @@ async function connect(silent) {
     }
     fs.rmSync(dir, { recursive: true, force: true });
     if (cat.error) {
-      S.phase = 'catalogError';
-      S.message = cat.error === 'unreadable' ? 'The photo database was copied from the device but could not be opened. Try Refresh with the device unlocked.'
-        : `${info.osName} ${info.osVersion} stores its photo library in a format this app does not understand yet. ${cat.why}`;
-      return push();
+      return withoutPhotos(cat.error === 'unreadable' ? 'The photo database was copied but could not be opened. Backups, device details and files still work; choose Refresh with the device unlocked for photos.'
+        : `${info.osName} ${info.osVersion} stores its photo library in a format PortHop doesn't understand yet (${cat.why}) Backups, device details and files still work.`);
     }
+    S.noPhotos = false;
     S.device = device; S.names[device.udid] = info.name;
     S.smart = cat.smart; S.user = cat.user; S.people = cat.people || []; S.warnings = cat.warnings;
     S.restartingSince = 0; S.phase = 'ready'; push();

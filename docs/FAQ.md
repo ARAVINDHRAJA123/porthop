@@ -43,6 +43,22 @@ your computer's system, the phone's model and the last problem, and nothing pers
   them in the summary. To copy them, turn on **Download and Keep Originals** in **Settings › Photos** first.
 - Running it again is always safe: only what's missing is copied, and nothing is ever overwritten.
 
+## 6. The screen is broken, but the iPhone or iPad still works
+
+No app can skip unlocking, **Trust** or the passcode the device asks for when a backup starts: iOS requires them. What PortHop
+can do is everything else:
+
+1. **Get control without the screen.** An iPad with USB-C (or an iPhone with a Lightning HDMI adapter) shows its screen on a
+   monitor through a USB-C hub with HDMI, where a USB keyboard and mouse work. A Bluetooth keyboard that was already paired
+   also works. With touch still working, VoiceOver (triple-click the top or side button, if that shortcut was set) lets you
+   unlock it blind.
+2. **Back up as soon as it's unlocked.** If the device trusted this computer before, plug it in and PortHop opens straight on
+   **Backups**, even when it can't read the photo library. From Terminal, `porthop backup <folder> --wait` waits up to ten
+   minutes for the device to be unlocked and trusted, then starts; type the passcode on the keyboard when the device asks.
+3. **Never trusted this computer?** `porthop pair` asks the device to trust it and waits two minutes: with a keyboard, Tab to
+   **Trust**, press Space, then type the passcode.
+4. With the hub and monitor, turning on **iCloud Backup** in Settings is another way out.
+
 ---
 
 iPhone, iPad and Mac are trademarks of Apple Inc. Android is a trademark of Google LLC. PortHop works with these

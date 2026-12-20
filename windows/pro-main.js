@@ -51,6 +51,8 @@ module.exports = function proTools(ctx) {
     if (!isPro()) return { error: 'Backing up into the vault is part of PortHop Pro.' };
     if (!S.device || !reachable()) return { error: 'Connect the drive that holds the vault, or choose where it goes.' };
     if (working()) return { error: 'Wait for the copy or backup that is running to finish.' };
+    // Without its photo library an iPhone would look empty, and every item in the vault would be marked deleted.
+    if (S.device.kind !== 'android' && (S.noPhotos || !S.smart.length)) return { error: 'The photo library couldn\'t be read, so the vault can\'t back this device up. Unlock it and choose Refresh.' };
     const job = startJob('vault');
     const name = (S.details && S.details.name) || S.names[S.device.udid] || 'Phone';
     const device = S.device;

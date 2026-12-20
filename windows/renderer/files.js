@@ -145,6 +145,7 @@ function backupView() {
   })();
   return viewBox(h('div', { class: 'scroll' }, h('div', { class: 'pad', style: 'max-width:820px' },
     h('h1', {}, 'Backups', h('span', { class: 'beta' }, 'BETA')), h('div', { class: 'dim', style: 'margin-top:4px' }, `A full copy of the ${kindWord()}: messages, app data, settings and photos. The same format Apple’s own tools make.`),
+    state.noPhotos && state.warnings[0] ? h('div', { class: 'dim', style: 'margin-top:6px;color:var(--orange)' }, icon('warn'), ' ', state.warnings[0]) : null,
     h('div', { class: 'card', style: 'margin-top:18px' }, h('h3', {}, 'Where backups are kept'),
       h('div', { class: 'dest-row' }, icon('folder'), folderText, h('button', { class: 'btn', onclick: async () => { const p = await api.call('pick:folder', 'Choose a backup folder'); if (p) setFolder(p); } }, 'Choose…')), drivesRow),
     h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', {}, 'Back up now'),

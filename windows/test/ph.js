@@ -148,6 +148,10 @@ module.exports = async function ph({ T, check, macTests, tools, dev, cat, ad, dr
   ok('porthop vault and licence: Pro needed to back up; status, verify and export from the vault', c1.code === 4 && c2.code === 2 && c3.code === 0 && c3.out.includes('PortHop Pro · updates until')
     && c4.code === 0 && JSON.parse(c4.out).new === 50 && JSON.parse(c4.out).onlyInICloud === 1 && JSON.parse(c5.out).newFiles === 0 && c6.out.includes('56 files') && c7.code === 0
     && c8.code === 0 && JSON.parse(c8.out).copied === 3, JSON.stringify([c1.code, c2.code, c3, c4.out.slice(0, 200), c6.out.slice(0, 80), c7.code, c8.out]));
+  const touch = path.join(T, 'unpaired'); fs.writeFileSync(touch, '');
+  const pairRun = (extra) => { try { return execFileSync(process.execPath, [path.join(__dirname, '..', 'cli.js'), 'pair'], { encoding: 'utf8', env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return 'FAILED ' + e.stdout + e.stderr; } };
+  const p1 = pairRun({ FAKE_UNPAIRED: touch }), p2 = pairRun({});
+  ok('porthop pair: an untrusted device is asked to trust this computer', p1.includes('now trusts') && p2.includes('trusts this computer.'), JSON.stringify([p1, p2]));
   ok('Pro licence keys (shared cases) and the email hash', !wrong.length && licence.emailHash(cases.email) === cases.emailHash && licence.check('x', null, '2026-12-11').status === 'invalid', JSON.stringify(wrong));
   return failures;
 };

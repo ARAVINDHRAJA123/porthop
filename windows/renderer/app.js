@@ -11,7 +11,11 @@ window.addEventListener('unhandledrejection', (e) => {
 
 // MARK: start
 
-api.on('state', (s) => { state = s; drawTopBar(); drawMain(false); autoHops(s); });
+api.on('state', (s) => {
+  // A device whose photo library can't be read opens on Backups, which works without it.
+  if (s.noPhotos && s.phase === 'ready' && selection === 'nav_home' && !(state && state.noPhotos)) selection = 'nav_backup';
+  state = s; drawTopBar(); drawMain(false); autoHops(s);
+});
 
 // Saved hops marked to run by themselves: once each time their device is plugged in, one after another.
 let autoRanFor = null;

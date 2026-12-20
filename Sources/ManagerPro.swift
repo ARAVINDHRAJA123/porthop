@@ -111,6 +111,10 @@ extension DeviceManager {
             if !vaultReachable { vaultMessage = "Connect the drive that holds the vault, or choose where it goes."; vaultMessageIsError = true }
             return
         }
+        // Without its photo library an iPhone would look empty, and every item in the vault would be marked deleted.
+        guard device.isAndroid || !smartAlbums.isEmpty else {
+            vaultMessage = "\(deviceName)'s photo library couldn't be read, so the vault can't back it up. Unlock it and choose Refresh."; vaultMessageIsError = true; return
+        }
         let job = ExportJob()
         vaultJob = job
         vaultBusy = true

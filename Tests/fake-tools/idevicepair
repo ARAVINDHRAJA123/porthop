@@ -1,0 +1,9 @@
+#!/bin/sh
+# Stand-in for idevicepair: the simulated iPhone is paired unless FAKE_UNPAIRED names a file that exists (then "pair" asks
+# for Trust once and removes it, as if Trust had been tapped).
+cmd=""; for a in "$@"; do case "$a" in validate|pair) cmd="$a";; esac; done
+if [ -n "$FAKE_UNPAIRED" ] && [ -f "$FAKE_UNPAIRED" ]; then
+  if [ "$cmd" = "pair" ]; then rm -f "$FAKE_UNPAIRED"; echo "ERROR: Please accept the trust dialog on the screen of device 00008140-000A11223344001C, then attempt to pair again."; exit 1; fi
+  echo "ERROR: Device 00008140-000A11223344001C is not paired with this host"; exit 1
+fi
+[ "$cmd" = "pair" ] && echo "SUCCESS: Paired with device 00008140-000A11223344001C" || echo "SUCCESS: Validated pairing with device 00008140-000A11223344001C"

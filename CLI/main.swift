@@ -28,7 +28,9 @@ porthop \(version): copy photos and videos off an iPhone or iPad, from Terminal.
       --pattern "{year}/{month}"     folders inside <folder>
       --names "{year}-{month}-{day} {hour}.{minute}.{second}"   rename the copies
       --heic-to-jpeg  --edited  --live  --original-names  --no-location  --no-report  --no-dates
-  porthop backup <folder> [--keep-versions]   a full backup in the same format as Finder's
+  porthop backup <folder> [--keep-versions] [--wait]   a full backup in the same format as Finder's; --wait waits up to
+                                     10 minutes for the device to be unlocked and trusted (a broken screen: unlock it with a keyboard)
+  porthop pair                       check that the device trusts this Mac, or ask it to (waits up to 2 minutes for Trust)
   porthop music <folder>             copy the iPhone's songs and ringtones (Artist/Album/01 Title)
   porthop apps                       the apps installed on the iPhone, iPad or Android phone
   porthop indicators [file.stix2]    download the public spyware indicators (or add a file someone sent you)
@@ -180,7 +182,33 @@ if command == "vault", let sub = args.first, ["status", "verify", "export"].cont
     }
 }
 
+// Trust: idevicepair (bundled next to porthop) checks the pairing, or asks the device for it. Useful when the screen is broken
+// and the device is unlocked some other way (a keyboard, VoiceOver, an external display).
+let pairTool = (tools.ideviceId as NSString).deletingLastPathComponent + "/idevicepair"
+func paired(_ d: Device) -> Bool { Shell.run(pairTool, ["-u", d.udid, "validate"], timeout: 15)?.output.contains("SUCCESS") == true }
+func waitForTrust(_ d: Device, seconds: Double, ask: Bool) -> Bool {
+    let end = Date().addingTimeInterval(seconds)
+    var said = ""
+    repeat {
+        if paired(d) && AFC.details(d, tools: tools) != nil { return true }
+        let out = ask ? (Shell.run(pairTool, ["-u", d.udid, "pair"], timeout: 20)?.output ?? "") : ""
+        if out.contains("SUCCESS"), AFC.details(d, tools: tools) != nil { return true }
+        let say = out.contains("passcode") ? "Unlock the device (enter its passcode), then it can be paired…"
+            : out.contains("trust dialog") ? "Tap Trust on the device (with a keyboard: Tab to Trust, then Space), then enter the passcode…"
+            : "Waiting for the device to be unlocked and to trust this Mac…"
+        if say != said { FileHandle.standardError.write(Data((say + "\n").utf8)); said = say }
+        Thread.sleep(forTimeInterval: 2)
+    } while Date() < end
+    return false
+}
+
 let found = AFC.findDevices(tools) + Android.findDevices(tools)
+if command == "pair" || command == "trust" {
+    guard let d = (wantedDevice.map { id in found.first { $0.udid == id } } ?? found.first { !$0.isAndroid }) else { fail("No iPhone or iPad is plugged in.", 3) }
+    if paired(d) { print("\(d.udid) trusts this Mac."); exit(0) }
+    guard waitForTrust(d, seconds: 120, ask: true) else { fail("The device didn't trust this Mac within 2 minutes. Unlock it, tap Trust, and run porthop pair again.", 3) }
+    print("\(d.udid) now trusts this Mac."); exit(0)
+}
 if command == "devices" {
     let list: [[String: Any]] = found.map { d in
         let name = d.isAndroid ? Android.details(d, tools: tools)?.name : AFC.details(d, tools: tools)?.name
@@ -290,8 +318,12 @@ case "copy":
     exit(s.isClean ? 0 : 1)
 
 case "backup":
+    let wait = flag("--wait")
     guard let path = args.first else { fail("Usage: porthop backup <folder> [--keep-versions]") }
     let folder = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+    if wait, !device.isAndroid, !waitForTrust(device, seconds: 600, ask: true) {
+        fail("The device wasn't unlocked and trusted within 10 minutes.", 3)
+    }
     if flag("--keep-versions") { Backup.snapshot(udid: device.udid, in: folder) }
     FileHandle.standardError.write(Data("Backing up… enter the passcode on the device if it asks.\n".utf8))
     let problem = Backup.run(device: device, tools: tools, folder: folder, job: ExportJob()) { percent, phase in

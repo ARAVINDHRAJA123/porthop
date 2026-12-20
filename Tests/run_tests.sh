@@ -56,4 +56,8 @@ vx="$("$T/porthop" vault export "$T/cli-vault" "$T/cli-restore" --album "Goa Tri
 set -e
 has "$pro" "PortHop Pro · updates until"; has "$v1" '"new" : 50'; has "$v1" '"onlyInICloud" : 1'; has "$v2" '"newFiles" : 0'; has "$vs" "56 files"; has "$vx" '"copied" : 3'
 [ $code10 -eq 4 ] && [ $code11 -eq 2 ] && [ $code12 -eq 0 ] && [ $code13 -eq 0 ] && [ $code14 -eq 0 ] && [ $code15 -eq 0 ] || { echo "  porthop: vault/licence exit codes $code10 $code11 $code12 $code13 $code14 $code15"; cli_fail=1; }
+# Trust: an unpaired device is asked to trust this Mac (the simulated one says yes on the first prompt).
+touch "$T/unpaired"
+pr1="$(FAKE_UNPAIRED="$T/unpaired" "$T/porthop" pair 2>&1)"; pr2="$("$T/porthop" pair 2>&1)"
+has "$pr1" "Tap Trust on the device"; has "$pr1" "now trusts this Mac"; has "$pr2" "trusts this Mac."
 if [ $cli_fail = 0 ]; then echo "PASS porthop command line"; else echo "FAIL porthop command line"; exit 1; fi

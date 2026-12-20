@@ -353,7 +353,8 @@ final class DeviceManager: ObservableObject {
             let dbURL = temp.appendingPathComponent("Photos.sqlite")
             guard AFC.fileSize(dbURL) > 0 else {
                 await self.finish {
-                    self.reset(to: .needsTrust("\(info.name) is connected, but its photo library could not be read. Keep it unlocked and tap Trust if asked."))
+                    self.readyWithoutPhotos(device, found: found, names: foundNames, name: info.name,
+                                            why: "\(info.name)'s photo library couldn't be read (it may be locked). Backups, device details and files still work; unlock it and choose Refresh for photos.")
                 }
                 return
             }
@@ -387,12 +388,32 @@ final class DeviceManager: ObservableObject {
                     self.runLaunchAction()
                     self.runAutoHops()
                 case .failure(.unreadable):
-                    self.phase = .catalogError("The photo database was copied from the device but could not be opened. Try Refresh with the device unlocked.")
+                    self.readyWithoutPhotos(device, found: found, names: foundNames, name: info.name,
+                                            why: "The photo database was copied but could not be opened. Backups, device details and files still work; choose Refresh with the device unlocked for photos.")
                 case .failure(.unsupported(let why)):
-                    self.phase = .catalogError("iOS \(info.details.iosVersion) stores its photo library in a format this app does not understand yet. \(why)")
+                    self.readyWithoutPhotos(device, found: found, names: foundNames, name: info.name,
+                                            why: "iOS \(info.details.iosVersion) stores its photo library in a format PortHop doesn't understand yet (\(why)) Backups, device details and files still work.")
                 }
             }
         }
+    }
+
+    /// The device answered and trusts this Mac, but its photo library can't be read (locked, busy, or a new format). Everything
+    /// that doesn't need the library still works, so a device with a broken screen can still be backed up: open on Backups.
+    private func readyWithoutPhotos(_ device: Device, found: [Device], names: [String: String], name: String, why: String) {
+        self.device = device
+        devices = found
+        deviceNames = names.merging([device.udid: name]) { _, new in new }
+        smartAlbums = []; userAlbums = []; peopleAlbums = []
+        catalogWarnings = [why]
+        lastError = why
+        selectedIDs.removeAll()
+        refilter()
+        restartingSince = nil; phase = .ready
+        if (selection ?? "nav_home") == "nav_home" || (selection ?? "").hasPrefix("album_") { selection = "nav_backup" }
+        if let tools { loadApps(device: device, tools: tools) }
+        runLaunchAction()
+        runAutoBackupIfDue()
     }
 
     private func loadApps(device: Device, tools: Tools) {

@@ -72,7 +72,7 @@ function locateTools(resourcesDir, allowOverride = true) {
   return {
     ideviceId: find('idevice_id'), ideviceInfo: find('ideviceinfo'), afc: find('afcclient'),
     applist: find('applist'), installer: find('ideviceinstaller'), backup: find('idevicebackup2'),
-    diagnostics: find('idevicediagnostics'), adb: find('adb'),
+    diagnostics: find('idevicediagnostics'), adb: find('adb'), pair: find('idevicepair'),
     get hasApple() { return !!(this.ideviceId && this.ideviceInfo && this.afc); },
   };
 }

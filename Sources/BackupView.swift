@@ -29,6 +29,9 @@ struct BackupView: View {
                         }
                         Text("Save a full copy of \(m.deviceName) — messages, app data, settings and the photos stored on it.")
                             .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                        if m.smartAlbums.isEmpty && !m.isAndroid, let w = m.catalogWarnings.first {
+                            Label(w, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     Spacer(minLength: 0)
                 }
