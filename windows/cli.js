@@ -57,6 +57,7 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
       --heic-to-jpeg  --edited  --live  --original-names  --no-location  --no-report  --no-dates
   porthop backup <folder> [--wait]   a full backup in the same format as Apple's; --wait waits up to 10 minutes for the
                                      device to be unlocked and trusted (a broken screen: unlock it with a keyboard)
+  porthop verify <backup folder>     check a finished backup: complete, nothing missing, and what's in it
   porthop pair                       check that the device trusts this computer, or ask it to (waits up to 2 minutes)
   porthop music <folder>             copy the iPhone's songs and ringtones (Artist/Album/01 Title)
   porthop apps                       the apps installed on the iPhone, iPad or Android phone
@@ -121,6 +122,16 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
     let r;
     try { r = await spyware.scanBackup(o.reader, set); } finally { o.reader.close(); }
     report(r);
+  }
+  // Checks a finished backup: did it complete, is every file it lists there, and what's in it (no device needed).
+  if (command === 'verify' && args[0]) {
+    const folder = path.resolve(args[0]);
+    let r = await bk.inspect(folder, password);
+    if (r.needsPassword && password === null) { const typed = await askPassword(); if (typed) r = await bk.inspect(folder, typed); }
+    if (json) emit({ finished: r.finished, encrypted: r.encrypted, opened: r.opened, files: r.files, bytes: r.bytes, missing: r.missing,
+      passwordsIncluded: r.passwordsIncluded, healthIncluded: r.healthIncluded, verdict: r.verdict, contents: Object.fromEntries(r.items.map((i) => [i.id, i.detail])) });
+    else { console.log(r.verdict); console.log(`${r.files} files, ${(r.bytes / 1e9).toFixed(2)} GB${r.encrypted ? ', password protected' : ''}`); for (const i of r.items) console.log(`  ${i.ok ? '✓' : '–'} ${i.title}: ${i.detail}`); }
+    process.exit(r.good ? 0 : 1);
   }
   // PortHop Pro: checked here against the key shipped with PortHop (nothing is sent anywhere). porthop.cmd runs the app's own
   // Electron; plain Node (development and tests) may point at another key and folder.

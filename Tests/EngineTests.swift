@@ -312,6 +312,54 @@ check("restore asks the tool correctly and explains failures", blank, copied: 0,
       extra: r1 == nil && pcts.last == 1 && asked1.contains("--source 0000-TEST restore --system --settings --reboot") && asked1.contains("password=none")
         && !asked1.contains("--remove") && r2?.contains("password") == true && r3 == nil && asked3.contains("--source 0000-SECURE") && asked3.contains("password=correct horse")
         && !asked3.components(separatedBy: " | ")[0].contains("correct horse") && r4?.contains("Find My") == true && r5?.contains("ErrorCode 211") == true && r5?.contains("Find My") == true)
+// A backup whose cable drops part-way waits for the device and carries on; one that keeps dropping gives up plainly.
+do {
+    setenv("FAKE_STEP", "0.05", 1)
+    setenv("FAKE_DROP", "1", 1)
+    var waits: [Bool] = []
+    let resumed = Backup.run(device: dev, tools: rt, folder: URL(fileURLWithPath: T + "/bk-drop"), job: ExportJob(), waiting: { waits.append($0) }) { _, _ in }
+    unsetenv("FAKE_DROP")
+    setenv("FAKE_DROP_ALWAYS", "1", 1)
+    let gaveUp = Backup.run(device: dev, tools: rt, folder: URL(fileURLWithPath: T + "/bk-drop2"), job: ExportJob(), attempts: 2) { _, _ in }
+    unsetenv("FAKE_DROP_ALWAYS")
+    check("backup carries on after the connection drops", blank, copied: 0, skipped: 0, failed: 0,
+          extra: resumed == nil && waits == [true, false] && gaveUp?.contains("kept disconnecting") == true
+            && Backup.droppedConnection("ERROR: Could not receive from mobilebackup2 (-4)") && !Backup.droppedConnection("Backup Successful."))
+}
+// Turning on backup passwords, and reading whether they're on.
+do {
+    let before = BackupHealth.preflight(device: dev, tools: rt).encrypted
+    let on = BackupHealth.setEncryption(true, password: "letters and 123", device: dev, tools: rt, job: ExportJob()) { _ in }
+    let after = BackupHealth.preflight(device: dev, tools: rt).encrypted
+    let wrongOff = BackupHealth.setEncryption(false, password: "nope", device: dev, tools: rt, job: ExportJob()) { _ in }
+    let off = BackupHealth.setEncryption(false, password: "letters and 123", device: dev, tools: rt, job: ExportJob()) { _ in }
+    setenv("FAKE_NO_PASSCODE", "1", 1)
+    let refused = BackupHealth.setEncryption(true, password: "x", device: dev, tools: rt, job: ExportJob()) { _ in }
+    unsetenv("FAKE_NO_PASSCODE")
+    check("backup password on and off", blank, copied: 0, skipped: 0, failed: 0,
+          extra: before == false && on == nil && after == true && wrongOff?.contains("current backup password") == true && off == nil
+            && BackupHealth.preflight(device: dev, tools: rt).encrypted == false && refused != nil
+            && BackupHealth.parseSpeed("480 Mb/s") == 480 && BackupHealth.parseSpeed("5 Gb/s") == 5000 && BackupHealth.parseSpeed("high_speed") == 480)
+}
+// Checking a finished backup: complete, nothing missing, and what's in it, with and without its password.
+do {
+    let plain = BackupHealth.inspect(URL(fileURLWithPath: T + "/backup/0000-TEST"), password: nil)
+    let shut = BackupHealth.inspect(URL(fileURLWithPath: T + "/backup/0000-SECURE"), password: nil)
+    let wrong = BackupHealth.inspect(URL(fileURLWithPath: T + "/backup/0000-SECURE"), password: "nope")
+    let open = BackupHealth.inspect(URL(fileURLWithPath: T + "/backup/0000-SECURE"), password: "correct horse")
+    let copy = T + "/backup-missing"
+    try? FileManager.default.copyItem(atPath: T + "/backup/0000-TEST", toPath: copy)
+    let firstFile = (try? FileManager.default.contentsOfDirectory(atPath: copy))?.filter { $0.count == 2 }.sorted().first ?? "xx"
+    let inner = (try? FileManager.default.contentsOfDirectory(atPath: copy + "/" + firstFile))?.first ?? ""
+    try? FileManager.default.removeItem(atPath: copy + "/" + firstFile + "/" + inner)
+    let holed = BackupHealth.inspect(URL(fileURLWithPath: copy), password: nil)
+    func detail(_ r: BackupReport, _ id: String) -> String { r.items.first { $0.id == id }?.detail ?? "" }
+    check("backup check says what's in it", blank, copied: 0, skipped: 0, failed: 0,
+          extra: plain.finished && plain.opened && plain.missing == 0 && plain.good && !plain.encrypted && !plain.passwordsIncluded
+            && detail(plain, "memos") == "2 recordings" && !detail(plain, "messages").isEmpty && detail(plain, "passwords").contains("Not included")
+            && shut.needsPassword && !shut.opened && shut.good && wrong.wrongPassword && open.opened && open.encrypted && open.missing == 0
+            && !detail(open, "messages").isEmpty && holed.missing == 1 && !holed.good)
+}
 // Shared cases (Tests/golden), also run by the Windows edition's test/golden.js.
 do {
     let golden = URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/golden")

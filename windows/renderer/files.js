@@ -79,81 +79,197 @@ let filesProgress = null;
 
 // MARK: backups
 
-let backupProgress = null, backupRunning = false, pendingAutoBackup = false;
+let backupProgress = null, backupWaiting = null, backupRunning = false, pendingAutoBackup = false;
+/// Backups: the backup itself on the left (start it, watch it, see what's in it), everything around it on the right.
 function backupView() {
-  const list = h('div', {}), folderText = h('span', {}), drivesRow = h('div', { class: 'drives' }), status = h('div', {});
-  const bar = h('progress', { max: 1, value: 0, class: 'hidden' });
-  const start = h('button', { class: 'btn primary', onclick: () => run(null) }, icon('clock'), 'Back Up Now');
-  let restoringNow = false;
+  const kind = kindWord();
+  const list = h('div', {}), folderText = h('span', { class: 'bk-path' }), drivesRow = h('div', { class: 'drives' });
+  let restoringNow = false, latest = null, started = 0, timer = null, encrypted = null;
+  // The hero: device, flowing dots, this computer; the title and what is happening.
+  const flow = h('div', { class: 'bk-flow' }, h('div', { class: 'bk-end' }, icon('phone')), h('div', { class: 'bk-line' }, ...[0, 1, 2, 3, 4, 5].map((i) => h('i', { style: `animation-delay:${i * 0.3}s` }))), h('div', { class: 'bk-end' }, icon('drive')));
+  const title = h('div', { class: 'bk-title' }), sub = h('div', { class: 'dim bk-sub' });
+  const ring = h('div', { class: 'bk-ring hidden' }, h('span', {}));
+  const bar = h('div', { class: 'bk-bar hidden' }, h('div', {}));
+  const steps = h('div', { class: 'bk-steps hidden' }, ...['Getting ready', 'Copying files', 'Checking', 'Done'].map((t) => h('span', {}, t)));
+  const stats = h('div', { class: 'bk-stats hidden' });
+  const start = h('button', { class: 'btn primary', onclick: () => run(null) }, icon('backup'), 'Back Up Now');
+  const addPw = h('button', { class: 'btn hidden', onclick: () => protectSheet() }, icon('lock'), 'Include passwords too…');
   const stop = h('button', { class: 'btn hidden', onclick: async () => {
-    if (restoringNow && !await confirmBox('Stop the restore?', `The ${kindWord()} may be left incomplete until you run the restore again.`, 'Stop Restore')) return;
+    if (restoringNow && !await confirmBox('Stop the restore?', `The ${kind} may be left incomplete until you run the restore again.`, 'Stop Restore')) return;
     stop.disabled = true; api.call('backup:stop');
   } }, 'Stop');
+  const hero = h('div', { class: 'card bk-hero' }, h('div', { class: 'bk-top' }, flow, h('div', { class: 'bk-words' }, title, sub), ring), bar, steps, stats,
+    h('div', { class: 'bk-actions' }, state.canBackup ? start : h('div', { class: 'note' }, 'The backup tool is missing from this copy of the app.'), addPw, stop));
+  const setStep = (i) => [...steps.children].forEach((el, k) => { el.className = k < i ? 'done' : k === i ? 'now' : ''; });
+  const setPercent = (p) => {
+    if (p == null) { bar.classList.add('busy'); ring.classList.add('hidden'); return; }
+    bar.classList.remove('busy'); ring.classList.remove('hidden');
+    bar.firstChild.style.width = `${Math.round(p * 100)}%`; ring.style.setProperty('--p', p); ring.firstChild.textContent = `${Math.round(p * 100)}%`;
+    setStep(p >= 1 ? 2 : 1);
+  };
+  const idleText = () => {
+    title.textContent = latest && latest.date ? `Last backed up ${relative(latest.date)}` : `${state.details ? state.details.name : 'This ' + kind} isn’t backed up here yet`;
+    sub.textContent = latest ? `Back up again to save what changed since then. Nothing on the ${kind} is changed.` : `The first backup takes a while. Later ones only copy what changed. Nothing on the ${kind} is changed.`;
+  };
+  const relative = (t) => { const d = new Date(t), now = new Date(); const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    if (d.toDateString() === now.toDateString()) return `today at ${time}`;
+    const y = new Date(now); y.setDate(now.getDate() - 1); if (d.toDateString() === y.toDateString()) return `yesterday at ${time}`;
+    return 'on ' + d.toLocaleString(); };
+  const elapsed = () => { const t = Math.round((Date.now() - started) / 1000); return t >= 3600 ? `${Math.floor(t / 3600)}h ${String(Math.floor(t / 60) % 60).padStart(2, '0')}m` : `${Math.floor(t / 60)}m ${String(t % 60).padStart(2, '0')}s`; };
+
+  // The check of the latest backup.
+  const checkBox = h('div', { class: 'card hidden' });
+  async function check(folder, password) {
+    checkBox.classList.remove('hidden');
+    checkBox.replaceChildren(h('h3', {}, 'Is the backup complete?'), h('div', { class: 'dim' }, 'Checking…'));
+    const r = await api.call('backup:check', { path: folder, password: password || null });
+    if (!r) { checkBox.classList.add('hidden'); return; }
+    const pills = h('div', { class: 'bk-stats' }, h('span', { class: 'pill' }, bytes(r.bytes)), h('span', { class: 'pill' }, `${r.files.toLocaleString()} files`),
+      r.encrypted ? h('span', { class: 'pill' }, icon('lock'), ' Password protected') : null);
+    let pwRow = null;
+    if (r.needsPassword) {
+      const pw = h('input', { type: 'password', placeholder: 'Backup password', style: 'width:240px' });
+      pwRow = h('div', { style: 'display:flex;gap:8px;align-items:center;margin-top:10px' }, pw, h('button', { class: 'btn', onclick: () => check(folder, pw.value) }, 'Look inside'),
+        r.wrongPassword ? h('span', { class: 'dim', style: 'color:var(--orange)' }, 'That password didn’t open it.') : null);
+    }
+    const items = h('div', { class: 'bk-items' }, ...r.items.map((i) => h('div', { class: 'bk-item' + (i.ok ? '' : ' warn') }, icon(i.ok ? 'check' : 'warn'), h('div', {}, h('b', {}, i.title), h('small', {}, i.detail)))));
+    checkBox.replaceChildren(h('div', { class: 'bk-head' }, h('h3', {}, 'Is the backup complete?'), h('button', { class: 'link', onclick: () => check(folder) }, 'Check again')),
+      h('div', { class: 'note' + (r.good ? ' ok' : '') }, r.verdict), pills, pwRow, items);
+    checkedGood = r.good; drawSafety();
+  }
+  let checkedGood = false;
+
+  // Right column.
+  const protect = h('div', { class: 'card bk-side' });
+  const drawProtect = () => protect.replaceChildren(h('h3', {}, icon('lock'), ' Passwords & Health'),
+    encrypted === true ? h('div', { class: 'note ok' }, 'Included. Backups are protected with your backup password. Keep it somewhere safe: without it the backup can’t be restored or opened.')
+      : encrypted === false ? h('div', {}, h('div', { class: 'dim' }, 'Not included yet. Saved passwords, Wi-Fi and Health only go into a backup that has a password.'),
+        h('button', { class: 'btn primary', style: 'margin-top:10px', onclick: () => protectSheet() }, icon('lock'), 'Add a backup password…'))
+      : h('div', { class: 'dim' }, state.device ? 'Checking…' : `Connect the ${kind} to see this.`));
+  const tip = (ic, t) => h('div', { class: 'bk-tip' }, icon(ic), h('span', {}, t));
+  const connection = h('div', { class: 'card bk-side' }, h('h3', {}, icon('cable'), ' Connection'),
+    tip('lock', `Keep the ${kind} unlocked. For a long backup, set Auto-Lock to Never (Settings › Display & Brightness).`),
+    tip('refresh', 'If it disconnects, the backup waits and carries on by itself.'),
+    tip('cable', 'A USB-C or USB 3 data cable plugged straight into the computer is much faster than an old or charge-only cable.'),
+    h('button', { class: 'link', style: 'margin-top:8px;text-align:left', onclick: () => go('nav_screen') }, `Screen hard to see? Show the ${kind}’s screen here`));
+  const safety = h('div', { class: 'card bk-side' });
+  const drawSafety = () => {
+    const today = latest && latest.date && new Date(latest.date).toDateString() === new Date().toDateString();
+    const row = (ok, t) => h('div', { class: 'bk-check' + (ok ? ' ok' : '') }, icon(ok ? 'check' : 'circle'), t);
+    safety.replaceChildren(h('h3', {}, icon('shield'), ' Before you erase or replace it'), row(today, 'A backup from today'), row(checkedGood, 'The backup checked out complete'),
+      row(latest && latest.encrypted, 'Passwords and Health included'),
+      tip('globe', 'Anything kept only in iCloud (iCloud Photos, iCloud Drive) isn’t in a backup: it stays in iCloud.'),
+      tip('photo', 'Drawings in apps like Procreate: also export the important ones from the app.'));
+  };
+  const autoBox = h('input', { type: 'checkbox', onchange: (e) => api.call('backup:auto', e.target.checked) });
+  const wifiNote = h('span', { class: 'dim' });
+  const wifiBox = h('input', { type: 'checkbox', onchange: async (e) => { const r = await api.call('backup:wifi', e.target.checked); showWifi(r); } });
+  const showWifi = (r) => { wifiBox.checked = !!(r && r.on); wifiNote.textContent = r && r.on && r.phone === false ? ` Plug the ${kind} in once to switch this on.` : ''; };
+  const automatic = h('div', { class: 'card bk-side' }, h('h3', {}, icon('clock'), ' Automatic backups'),
+    h('label', { class: 'bk-toggle' }, autoBox, 'Back up once a day when plugged in'),
+    h('label', { class: 'bk-toggle', title: `Turns on “Show this ${kind} when on Wi-Fi”. While PortHop is open, it is then backed up once a day without the cable.` }, wifiBox, 'Also back up over Wi-Fi once a day', wifiNote));
+  const where = h('div', { class: 'card bk-side' }, h('h3', {}, icon('folder'), ' Saved in'), folderText,
+    h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: async () => { const p = await api.call('pick:folder', 'Choose a backup folder'); if (p) setFolder(p); } }, 'Change…')), drivesRow);
+
   const drawList = (items) => {
-    list.replaceChildren(...(items.length ? items.map((b) => h('div', { class: 'kv', style: 'padding:9px 0;border-top:1px solid var(--line)' },
-      h('span', { style: 'color:var(--text)' }, h('b', {}, b.deviceName), h('div', { class: 'dim' }, [b.date ? new Date(b.date).toLocaleString() : 'Unfinished', b.osVersion ? `iOS ${b.osVersion}` : null, b.encrypted ? 'Encrypted' : 'Not encrypted'].filter(Boolean).join(' · '))),
-      h('div', { style: 'display:flex;gap:8px' }, h('button', { class: 'btn', onclick: () => api.call('reveal', b.path) }, 'Show'),
-        h('button', { class: 'btn', disabled: !b.date || !state.canBackup, onclick: () => restoreSheet(b) }, 'Restore…')))) : [h('div', { class: 'dim' }, 'No backups in this folder yet.')]));
+    latest = items.find((b) => state.device && b.path.replace(/[\\/]+$/, '').endsWith(state.device.udid)) || items[0] || null;
+    if (!backupRunning) idleText();
+    list.replaceChildren(...(items.length ? items.map((b) => h('div', { class: 'bk-row' },
+      h('div', { class: 'bk-row-main' }, h('b', {}, b.deviceName), h('div', { class: 'dim' }, [b.date ? new Date(b.date).toLocaleString() : 'Unfinished', b.osVersion ? `iOS ${b.osVersion}` : null, b.encrypted ? 'Password protected' : 'Passwords not included'].filter(Boolean).join(' · '))),
+      b.encrypted ? icon('lock') : null,
+      h('button', { class: 'btn', onclick: () => check(b.path) }, 'Check'),
+      h('button', { class: 'btn', onclick: () => api.call('reveal', b.path) }, 'Show'),
+      h('button', { class: 'btn', disabled: !b.date || !state.canBackup, onclick: () => restoreSheet(b) }, 'Restore…'))) : [h('div', { class: 'dim' }, 'No backups in this folder yet.')]));
+    drawSafety();
   };
   const setFolder = async (p) => { drawList(await api.call('backup:folder', p)); folderText.textContent = '‎' + p; };
+  async function refreshProtection() {
+    const p = await api.call('backup:preflight');
+    encrypted = p ? p.encrypted : null;
+    addPw.classList.toggle('hidden', encrypted !== false || backupRunning);
+    drawProtect();
+  }
+  // A backup password: chosen here, then the device asks for its own passcode on its screen.
+  function protectSheet() {
+    const pw = h('input', { type: 'password', placeholder: 'Backup password', style: 'width:100%' }), again = h('input', { type: 'password', placeholder: 'Type it again', style: 'width:100%;margin-top:8px' });
+    const wrote = h('input', { type: 'checkbox' }), msg = h('div', {});
+    const goBtn = h('button', { class: 'btn primary', disabled: true, onclick: async () => {
+      goBtn.disabled = true;
+      msg.replaceChildren(h('div', { class: 'note' }, `Look at the ${kind}: type the passcode you unlock it with, on the ${kind} itself. It’s not the password you just chose.`));
+      const problem = await api.call('backup:encrypt', { on: true, password: pw.value });
+      if (problem) { msg.replaceChildren(h('div', { class: 'note' }, problem)); goBtn.disabled = false; return; }
+      closeModal(); await refreshProtection();
+      if (await confirmBox('Backups now include passwords', 'Back up again so the backup on this computer includes them.', 'Back Up Now')) run(null);
+    } }, 'Continue');
+    const valid = () => { goBtn.disabled = !(pw.value.length >= 4 && pw.value === again.value && wrote.checked); };
+    for (const el of [pw, again, wrote]) { el.addEventListener('input', valid); el.addEventListener('change', valid); }
+    const step = (n, t) => h('div', { class: 'bk-tip' }, h('b', { class: 'bk-num' }, n), h('span', {}, t));
+    openModal(h('div', { class: 'sheet' }, h('h2', {}, 'Add a backup password'), h('div', { class: 'dim' }, 'So saved passwords, Wi-Fi and Health go into the backup too.'),
+      h('div', { class: 'note', style: 'color:var(--text)' }, step('1', 'Choose a password for the backup. Letters and numbers are both fine.'),
+        step('2', `The ${kind} then asks for its own passcode, the one you unlock it with. Type it on the ${kind}.`),
+        step('3', 'Write the backup password down. Without it, the backup can’t be restored, and Apple can’t recover it.')),
+      h('div', { style: 'margin-top:12px' }, pw, again), h('label', { style: 'margin-top:10px;display:flex;gap:8px;align-items:center' }, wrote, 'I’ve written the password down'), msg,
+      h('div', { class: 'foot' }, h('button', { class: 'btn', onclick: closeModal }, 'Cancel'), goBtn)));
+  }
   // Nothing starts until the box is ticked and RESTORE is typed.
   function restoreSheet(b) {
     const name = state.details.name;
     const tick = h('input', { type: 'checkbox' }), word = h('input', { type: 'text', placeholder: 'RESTORE', style: 'width:140px' });
     const pw = b.encrypted ? h('input', { type: 'password', placeholder: 'Backup password', style: 'width:100%;margin-bottom:8px' }) : null;
     const goBtn = h('button', { class: 'btn primary', disabled: true, onclick: () => { const password = pw ? pw.value : null; closeModal(); run({ path: b.path, password }); } }, 'Restore Now');
-    const check = () => { goBtn.disabled = !(tick.checked && word.value.trim().toUpperCase() === 'RESTORE' && (!pw || pw.value)); };
-    for (const el of [tick, word, pw]) if (el) { el.addEventListener('input', check); el.addEventListener('change', check); }
+    const ok = () => { goBtn.disabled = !(tick.checked && word.value.trim().toUpperCase() === 'RESTORE' && (!pw || pw.value)); };
+    for (const el of [tick, word, pw]) if (el) { el.addEventListener('input', ok); el.addEventListener('change', ok); }
     const point = (t) => h('div', { style: 'display:flex;gap:9px;padding:3px 0' }, h('span', { style: 'color:var(--orange)' }, '▲'), h('span', {}, t));
     openModal(h('div', { class: 'sheet' }, h('h2', {}, `Restore ${name} from a backup?`),
       h('div', { class: 'dim' }, `Backup of ${b.deviceName}` + (b.date ? `, made ${new Date(b.date).toLocaleString()}` : '')),
       h('div', { class: 'note', style: 'color:var(--text)' },
         point(`Settings, messages and app data on ${name} are replaced with what is in this backup. Anything newer than the backup can be lost, and this cannot be undone.`),
-        point(`Find My must be turned off on the ${kindWord()} first (Settings, your name, Find My).`),
-        point(`Keep the ${kindWord()} plugged in and unlocked until it restarts. Unplugging part-way can leave it incomplete.`),
+        point(`Find My must be turned off on the ${kind} first (Settings, your name, Find My).`),
+        point(`Keep the ${kind} plugged in and unlocked until it restarts. Unplugging part-way can leave it incomplete.`),
         point('If there is anything on it you want to keep, make a fresh backup first.')),
       h('div', { style: 'margin-top:12px' }, pw),
       h('label', {}, tick, `I understand that this replaces data on ${name}`),
       h('label', {}, 'Type RESTORE to confirm:', word),
       h('div', { class: 'foot' }, h('button', { class: 'btn', onclick: closeModal }, 'Cancel'), goBtn)));
   }
-  const autoBox = h('input', { type: 'checkbox', onchange: (e) => api.call('backup:auto', e.target.checked) });
-  const wifiNote = h('span', { class: 'dim' });
-  const wifiBox = h('input', { type: 'checkbox', onchange: async (e) => { const r = await api.call('backup:wifi', e.target.checked); showWifi(r); } });
-  const showWifi = (r) => { wifiBox.checked = !!(r && r.on); wifiNote.textContent = r && r.on && r.phone === false ? ' The iPhone’s Wi-Fi setting is off: plug it in once to turn it on.' : ''; };
   async function run(restore) {
     restoringNow = !!restore;
-    backupRunning = true; start.classList.add('hidden'); stop.classList.remove('hidden'); stop.disabled = false; bar.classList.remove('hidden'); bar.removeAttribute('value');
-    status.replaceChildren(h('div', { class: 'dim', style: 'margin-top:8px' }, `Starting… enter the passcode on the ${kindWord()} if it asks.`));
-    backupProgress = (p) => { if (p.percent != null) bar.value = p.percent; status.replaceChildren(h('div', { class: 'dim', style: 'margin-top:8px' }, p.phase + (p.percent != null ? ` ${Math.round(p.percent * 100)}%` : ''))); };
-    const automatic = !restore && pendingAutoBackup;
+    backupRunning = true; started = Date.now();
+    hero.classList.add('running'); hero.classList.remove('waiting');
+    start.classList.add('hidden'); addPw.classList.add('hidden'); stop.classList.remove('hidden'); stop.disabled = false;
+    bar.classList.remove('hidden'); steps.classList.toggle('hidden', !!restore); stats.classList.remove('hidden'); setPercent(null); setStep(0);
+    title.textContent = restore ? `Restoring ${state.details.name}` : `Backing up ${state.details ? state.details.name : 'the ' + kind}`;
+    sub.textContent = `Getting ready… if the ${kind} asks for its passcode, type it on the ${kind}.`;
+    timer = setInterval(() => stats.replaceChildren(h('span', { class: 'pill' }, icon('clock'), ' ', elapsed())), 1000);
+    backupProgress = (p) => { setPercent(p.percent); sub.textContent = p.phase; };
+    backupWaiting = (w) => { hero.classList.toggle('waiting', !!w); if (w) title.textContent = `Waiting for the ${kind} to reconnect`; else title.textContent = `Backing up ${state.details ? state.details.name : 'the ' + kind}`; };
+    const auto = !restore && pendingAutoBackup;
     pendingAutoBackup = false;
     const problem = restore ? await api.call('backup:restore', restore) : await api.call('backup:start');
-    backupRunning = false; backupProgress = null;
-    if (automatic) api.call('notify', problem ? { title: 'The automatic backup didn’t finish', body: problem } : { title: 'Backup complete', body: `${state.details ? state.details.name : 'The device'} is backed up.` });
-    start.classList.remove('hidden'); stop.classList.add('hidden'); bar.classList.add('hidden');
-    status.replaceChildren(h('div', { class: 'note' + (problem ? '' : ' ok') }, problem || (restore ? `Restore complete. The ${kindWord()} is restarting and will reappear here when it is back.` : 'Backup complete.')));
+    backupRunning = false; backupProgress = null; backupWaiting = null; clearInterval(timer);
+    if (auto) api.call('notify', problem ? { title: 'The automatic backup didn’t finish', body: problem } : { title: 'Backup complete', body: `${state.details ? state.details.name : 'The device'} is backed up.` });
+    hero.classList.remove('running', 'waiting'); start.classList.remove('hidden'); stop.classList.add('hidden'); bar.classList.add('hidden'); steps.classList.add('hidden'); stats.classList.add('hidden'); ring.classList.add('hidden');
     drawList(await api.call('backup:list'));
+    sub.textContent = problem || (restore ? `Restore complete. The ${kind} is restarting and will reappear here when it is back.` : 'Backup complete.');
+    if (!problem && !restore && latest) check(latest.path);
+    refreshProtection();
   }
   (async () => {
     folderText.textContent = '‎' + state.backupFolder;
     drawList(await api.call('backup:list'));
+    if (latest) check(latest.path);
     autoBox.checked = await api.call('backup:auto');
     showWifi(await api.call('backup:wifi'));
+    refreshProtection();
     if (pendingAutoBackup && state.canBackup && !backupRunning) run();
     for (const d of await api.call('drives')) drivesRow.append(h('button', { class: 'chip', onclick: () => setFolder(d.path + (/[\\/]$/.test(d.path) ? '' : '/') + 'Phone Backups') }, `${d.name} · ${bytes(d.free)} free`));
   })();
-  return viewBox(h('div', { class: 'scroll' }, h('div', { class: 'pad', style: 'max-width:820px' },
-    h('h1', {}, 'Backups', h('span', { class: 'beta' }, 'BETA')), h('div', { class: 'dim', style: 'margin-top:4px' }, `A full copy of the ${kindWord()}: messages, app data, settings and photos. The same format Apple’s own tools make.`),
+  idleText(); drawProtect(); drawSafety();
+  return viewBox(h('div', { class: 'scroll' }, h('div', { class: 'pad bk-page' },
+    h('h1', {}, 'Backups'), h('div', { class: 'dim', style: 'margin-top:4px' }, `A complete copy of the ${kind} on this computer: messages, apps and their data, settings and photos. Restore it onto this ${kind} or a new one.`),
     state.noPhotos && state.warnings[0] ? h('div', { class: 'dim', style: 'margin-top:6px;color:var(--orange)' }, icon('warn'), ' ', state.warnings[0]) : null,
-    h('div', { class: 'card', style: 'margin-top:18px' }, h('h3', {}, 'Where backups are kept'),
-      h('div', { class: 'dest-row' }, icon('folder'), folderText, h('button', { class: 'btn', onclick: async () => { const p = await api.call('pick:folder', 'Choose a backup folder'); if (p) setFolder(p); } }, 'Choose…')), drivesRow),
-    h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', {}, 'Back up now'),
-      h('div', { class: 'dim', style: 'margin-bottom:12px' }, `Keep the ${kindWord()} connected and unlocked. The first backup can take a long time; later ones only copy what changed. Nothing on the ${kindWord()} is changed or removed.`),
-      state.canBackup ? h('div', { style: 'display:flex;gap:10px' }, start, stop) : h('div', { class: 'note' }, 'The backup tool is missing from this copy of the app.'), h('div', { style: 'margin-top:12px' }, bar), status,
-      h('label', { style: 'margin-top:10px;display:flex;gap:8px;align-items:center' }, autoBox, `Back up when this ${kindWord()} is plugged in, once a day (iOS asks for the passcode to start)`),
-      h('label', { style: 'margin-top:6px;display:flex;gap:8px;align-items:center', title: 'Turns on “Show this iPhone when on Wi-Fi” on the iPhone. While PortHop is open, an iPhone on the same Wi-Fi is then backed up once a day without the cable.' },
-        wifiBox, 'Also back up over Wi-Fi, once a day', wifiNote),
-      h('button', { class: 'btn', style: 'margin-top:12px', onclick: () => go('nav_check') }, icon('shield'), 'Check the Newest Backup for Spyware')),
-    h('div', { class: 'card', style: 'margin-top:16px' }, h('h3', {}, 'Backups in this folder'), list))));
+    h('div', { class: 'bk-grid' },
+      h('div', { class: 'bk-main' }, hero, checkBox, h('div', { class: 'card' }, h('h3', {}, 'Backups in this folder'), list),
+        h('button', { class: 'link', onclick: () => go('nav_check') }, icon('shield'), ' Check the newest backup for spyware')),
+      h('div', { class: 'bk-aside' }, protect, connection, safety, automatic, where)))));
 }

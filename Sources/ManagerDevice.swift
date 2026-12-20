@@ -85,17 +85,23 @@ extension DeviceManager {
         backupJob = job
         backupRunning = true
         backupStopping = false
+        backupWaiting = false
         backupPercent = nil
-        backupPhase = "Starting… enter the passcode on the \(deviceKind) if it asks."
+        backupSavedBytes = 0
+        backupSpeed = 0
+        backupPhase = "Getting ready… if the \(deviceKind) asks for its passcode, type it on the \(deviceKind)."
         backupStarted = Date()
         backupMessage = ""
         let folder = backupFolder
         var last = Date.distantPast
+        sampleBackupSpeed(folder: folder)
         Task.detached {
             if keepVersions { Backup.snapshot(udid: device.udid, in: folder) }
-            let problem = Backup.run(device: device, tools: tools, folder: folder, job: job) { percent, phase in
+            let problem = Backup.run(device: device, tools: tools, folder: folder, job: job, waiting: { w in
+                Task { @MainActor in self.backupWaiting = w }
+            }) { percent, phase in
                 let now = Date()
-                if now.timeIntervalSince(last) < 0.25 { return }
+                if now.timeIntervalSince(last) < 0.25 && percent != nil { return }
                 last = now
                 Task { @MainActor in
                     guard self.backupRunning else { return }
@@ -106,6 +112,7 @@ extension DeviceManager {
             await MainActor.run {
                 self.backupRunning = false
                 self.backupStopping = false
+                self.backupWaiting = false
                 self.backupJob = nil
                 self.backupFailed = problem != nil
                 self.backupMessage = problem ?? "Backup complete."
@@ -113,9 +120,76 @@ extension DeviceManager {
                 let who = target.map { self.deviceNames[$0.udid] ?? "Your iPhone" } ?? self.deviceName
                 if automatic { Notify.post(problem == nil ? (target == nil ? "Backup complete" : "Backed up over Wi-Fi") : "The automatic backup didn't finish", problem ?? "\(who) is backed up.") }
                 self.refreshBackups()
+                if problem == nil { self.checkBackup(folder.appendingPathComponent(device.udid)) }
             }
         }
     }
+
+    /// How much has been saved and how fast, from the backup disk's free space (cheap, and right for a backup that only adds).
+    private func sampleBackupSpeed(folder: URL) {
+        let start = VolumeInfo.freeSpace(at: folder) ?? 0
+        Task { @MainActor in
+            var previous = (Date(), start)
+            while self.backupRunning {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard self.backupRunning, let free = VolumeInfo.freeSpace(at: folder) else { continue }
+                let now = Date()
+                self.backupSavedBytes = max(0, start - free)
+                let rate = Double(previous.1 - free) / max(0.5, now.timeIntervalSince(previous.0))
+                self.backupSpeed = self.backupWaiting ? 0 : max(0, self.backupSpeed == 0 ? rate : self.backupSpeed * 0.6 + rate * 0.4)
+                previous = (now, free)
+            }
+        }
+    }
+
+    /// Reads whether backups carry passwords, and how fast the cable is.
+    func refreshBackupPreflight() {
+        guard let device, let tools, !device.isAndroid else { backupPreflight = nil; return }
+        Task.detached(priority: .utility) {
+            let p = BackupHealth.preflight(device: device, tools: tools)
+            await MainActor.run { if self.device == device { self.backupPreflight = p } }
+        }
+    }
+
+    /// Checks a backup: finished, nothing missing, and what's inside. Uses the password typed this session, if any.
+    func checkBackup(_ folder: URL, password: String? = nil) {
+        guard !backupChecking else { return }
+        backupChecking = true
+        backupReportFolder = folder
+        if let password, !password.isEmpty { dataPassword = password }
+        let pw = password ?? dataPassword
+        Task.detached(priority: .userInitiated) {
+            let r = BackupHealth.inspect(folder, password: pw)
+            await MainActor.run {
+                self.backupChecking = false
+                if self.backupReportFolder == folder { self.backupReport = r }
+            }
+        }
+    }
+
+    /// Turns password protection of backups on or off. The device asks for its passcode on its own screen.
+    func setBackupEncryption(_ on: Bool, password: String, done: @escaping (String?) -> Void) {
+        guard let device, let tools, !encryptBusy, !backupRunning else { return }
+        let job = ExportJob()
+        encryptJob = job
+        encryptBusy = true
+        encryptStatus = "Waiting for the \(deviceKind)… type its passcode on the \(deviceKind) when it asks."
+        Task.detached {
+            let problem = BackupHealth.setEncryption(on, password: password, device: device, tools: tools, job: job) { s in
+                Task { @MainActor in self.encryptStatus = s }
+            }
+            await MainActor.run {
+                self.encryptBusy = false
+                self.encryptJob = nil
+                self.encryptStatus = ""
+                if problem == nil { self.dataPassword = on ? password : nil }
+                self.refreshBackupPreflight()
+                done(problem)
+            }
+        }
+    }
+
+    func cancelEncryption() { encryptJob?.cancel() }
 
 
     /// Replaces the connected device's settings and app data with a backup. Only called after the user confirms.

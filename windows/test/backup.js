@@ -72,5 +72,29 @@ module.exports = async function (T, check, macTests) {
   delete process.env.FAKE_REFUSED;
   ck('restore asks the tool correctly and explains failures', r1 === null && pcts.at(-1) === 1 && a1.includes('--source 0000-TEST restore --system --settings --reboot') && a1.includes('password=none')
     && !a1.includes('--remove') && /password/.test(r2) && r3 === null && a3.includes('password=correct horse') && !a3.split(' | ')[0].includes('correct horse') && /Find My/.test(r4) && /ErrorCode 211/.test(r5) && /Find My/.test(r5), JSON.stringify([r1, pcts, a1, r2, r3, a3, r4]));
+  // The cable drops part-way: the backup waits for the device and carries on; one that keeps dropping gives up plainly.
+  const phone = { udid: '00008140-000A11223344001C', isNetwork: false };
+  process.env.FAKE_STEP = '0.05'; process.env.FAKE_DROP = '1';
+  const waits = [];
+  const resumed = await bk.runBackup(phone, tools, path.join(T, 'bk-drop'), new Job(), () => {}, { onWaiting: (w) => waits.push(w) });
+  delete process.env.FAKE_DROP; process.env.FAKE_DROP_ALWAYS = '1';
+  const gaveUp = await bk.runBackup(phone, tools, path.join(T, 'bk-drop2'), new Job(), () => {}, { attempts: 2 });
+  delete process.env.FAKE_DROP_ALWAYS;
+  ck('backup carries on after the connection drops', resumed === null && JSON.stringify(waits) === '[true,false]' && /kept disconnecting/.test(gaveUp)
+    && bk.droppedConnection('ERROR: Could not receive from mobilebackup2 (-4)'), JSON.stringify([resumed, waits, gaveUp]));
+  // Backup passwords on and off.
+  const encBefore = await bk.encryptionOn(phone, tools), on = await bk.setEncryption(true, 'letters and 123', phone, tools, new Job()), after = await bk.encryptionOn(phone, tools);
+  const wrongOff = await bk.setEncryption(false, 'nope', phone, tools, new Job()), off = await bk.setEncryption(false, 'letters and 123', phone, tools, new Job());
+  ck('backup password on and off', encBefore === false && on === null && after === true && /current backup password/.test(wrongOff) && off === null && await bk.encryptionOn(phone, tools) === false,
+    JSON.stringify([encBefore, on, after, wrongOff, off]));
+  // The check of a finished backup.
+  const ip = await bk.inspect(plain, null), is = await bk.inspect(secure, null), iw = await bk.inspect(secure, 'nope'), io = await bk.inspect(secure, 'correct horse');
+  const holed = path.join(T, 'backup-missing'); fs.cpSync(plain, holed, { recursive: true });
+  const sub = fs.readdirSync(holed).filter((n) => n.length === 2).sort()[0]; fs.rmSync(path.join(holed, sub, fs.readdirSync(path.join(holed, sub))[0]));
+  const ih = await bk.inspect(holed, null);
+  const det = (r, id) => (r.items.find((i) => i.id === id) || {}).detail || '';
+  ck('backup check says what\'s in it', ip.finished && ip.opened && ip.missing === 0 && ip.good && det(ip, 'memos') === '2 recordings' && /Not included/.test(det(ip, 'passwords'))
+    && is.needsPassword && is.good && iw.wrongPassword && io.opened && io.encrypted && io.missing === 0 && det(io, 'messages') !== '' && ih.missing === 1 && !ih.good,
+    JSON.stringify([ip.verdict, ip.items, is.verdict, io.verdict, ih.missing]));
   return failed;
 };

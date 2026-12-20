@@ -1,6 +1,20 @@
 #!/bin/sh
 # Stand-in for idevicebackup2: pretends to back up into the last argument.
 for a in "$@"; do DIR="$a"; done
+case " $* " in *" encryption "*)
+  # Stand-in for turning backup passwords on or off; the device "agrees" unless FAKE_NO_PASSCODE is set.
+  [ -n "$FAKE_NO_PASSCODE" ] && { echo "ERROR: Could not enable backup encryption."; exit 1; }
+  if [ "$DIR" = "on" ]; then echo "$BACKUP_PASSWORD" > "$FAKE_PHONE/.encrypted"; echo "Backup encryption has been enabled successfully."
+  else [ "$(cat "$FAKE_PHONE/.encrypted" 2>/dev/null)" = "$BACKUP_PASSWORD" ] || { echo "ERROR: Wrong password"; exit 1; }
+       rm -f "$FAKE_PHONE/.encrypted"; echo "Backup encryption has been disabled successfully."; fi
+  exit 0;;
+esac
+# A dropped connection: FAKE_DROP makes the first run fail part-way, FAKE_DROP_ALWAYS every run.
+if [ -n "$FAKE_DROP_ALWAYS" ] || { [ -n "$FAKE_DROP" ] && [ ! -f "$DIR/.dropped-once" ]; }; then
+  mkdir -p "$DIR"; touch "$DIR/.dropped-once"
+  printf "\r[=====     ]  27%% Finished\nReceiving files\n"; echo "ERROR: Could not receive from mobilebackup2 (-4)"; echo "Received 32529 files from device."; echo "Backup Aborted."
+  exit 255
+fi
 case " $* " in *" restore "*)
   # Stand-in restore: records what it was asked to do, changes nothing.
   echo "$* | password=${BACKUP_PASSWORD:-none}" > "$DIR/restore-request.txt"
@@ -11,7 +25,7 @@ case " $* " in *" restore "*)
 esac
 mkdir -p "$DIR/00008140-000A11223344001C"
 echo "Backup directory is \"$DIR\""; echo "Started \"com.apple.mobilebackup2\" service on port 50000."
-for p in 5 20 35 50 65 80 95 100; do printf "\r[==========          ] %3d%% Finished\nReceiving files\n" $p; sleep 0.7; done
+for p in 5 20 35 50 65 80 95 100; do printf "\r[==========          ] %3d%% Finished\nReceiving files\n" $p; sleep ${FAKE_STEP:-0.7}; done
 cat > "$DIR/00008140-000A11223344001C/Info.plist" <<EOP
 <?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Device Name</key><string>Test iPhone</string><key>Product Version</key><string>27.2</string><key>Last Backup Date</key><date>2026-11-10T15:00:00Z</date></dict></plist>
 EOP

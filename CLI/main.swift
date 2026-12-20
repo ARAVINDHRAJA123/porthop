@@ -28,8 +28,11 @@ porthop \(version): copy photos and videos off an iPhone or iPad, from Terminal.
       --pattern "{year}/{month}"     folders inside <folder>
       --names "{year}-{month}-{day} {hour}.{minute}.{second}"   rename the copies
       --heic-to-jpeg  --edited  --live  --original-names  --no-location  --no-report  --no-dates
-  porthop backup <folder> [--keep-versions] [--wait]   a full backup in the same format as Finder's; --wait waits up to
+  porthop backup <folder> [--keep-versions] [--wait]   a full backup in the same format as Finder's; it waits and carries on if the
+                                     device disconnects part-way; --wait waits up to
                                      10 minutes for the device to be unlocked and trusted (a broken screen: unlock it with a keyboard)
+  porthop verify <backup folder>     check a finished backup: complete, nothing missing, and what's in it (asks for an
+                                     encrypted backup's password; exit code 1 if it's incomplete)
   porthop pair                       check that the device trusts this Mac, or ask it to (waits up to 2 minutes for Trust)
   porthop music <folder>             copy the iPhone's songs and ringtones (Artist/Album/01 Title)
   porthop apps                       the apps installed on the iPhone, iPad or Android phone
@@ -125,6 +128,23 @@ if command == "check", let path = args.first {
     case .wrongPassword: fail("That password didn't open the backup.")
     case .unreadable: fail("That folder isn't a readable backup (it should hold Manifest.db).", 3)
     }
+}
+
+// Checks a finished backup: did it complete, is every file it lists there, and what's in it (no device needed).
+if command == "verify", let path = args.first {
+    let folder = URL(fileURLWithPath: expand(path))
+    var r = BackupHealth.inspect(folder, password: password)
+    if r.needsPassword, password == nil, let typed = askPassword() { r = BackupHealth.inspect(folder, password: typed) }
+    if json {
+        emit(["finished": r.finished, "encrypted": r.encrypted, "opened": r.opened, "files": r.files, "bytes": r.bytes, "missing": r.missing,
+              "passwordsIncluded": r.passwordsIncluded, "healthIncluded": r.healthIncluded, "verdict": r.verdict,
+              "contents": Dictionary(uniqueKeysWithValues: r.items.map { ($0.id, $0.detail) })])
+    } else {
+        print(r.verdict)
+        print("\(r.files) files, \(ByteCountFormatter.string(fromByteCount: r.bytes, countStyle: .file))\(r.encrypted ? ", password protected" : "")")
+        for i in r.items { print("  \(i.ok ? "✓" : "–") \(i.title): \(i.detail)") }
+    }
+    exit(r.good ? 0 : 1)
 }
 
 // PortHop Pro: checked on this Mac against the key built into PortHop.app (nothing is sent anywhere).

@@ -212,6 +212,23 @@ final class BackupReader {
         manifest.each("SELECT domain, relativePath FROM Files WHERE flags = 1") { s in body(SQLiteFile.text(s, 0), SQLiteFile.text(s, 1)) }
     }
 
+    /// One number from the backup's file list (a count, say), or nil when the question doesn't fit it.
+    func manifestNumber(_ sql: String, bind: [String] = []) -> Int? {
+        var n: Int?
+        manifest.each(sql, bind: bind) { n = Int(sqlite3_column_int64($0, 0)) }
+        return n
+    }
+
+    /// The stored files the backup's list names but that aren't on disk, and how many it names.
+    func missingFiles() -> (missing: Int, listed: Int) {
+        var missing = 0, listed = 0
+        manifest.each("SELECT fileID FROM Files WHERE flags = 1") { s in
+            listed += 1
+            if !FileManager.default.fileExists(atPath: stored(SQLiteFile.text(s, 0)).path) { missing += 1 }
+        }
+        return (missing, listed)
+    }
+
     /// The contents of one small file in the backup (a settings file, say), decrypted when needed.
     func contents(domain: String, path: String) -> Data? {
         guard let id = fileID(domain: domain, path: path), let url = plain(id) else { return nil }

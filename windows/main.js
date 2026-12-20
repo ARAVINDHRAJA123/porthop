@@ -30,6 +30,8 @@ const S = {
   smart: [], user: [], people: [], warnings: [], apps: [], busy: false, preferred: null, restartingSince: 0, restartingName: '', exportDest: null,
 };
 const jobs = { export: null, transfer: null, backup: null, vault: null };
+// A backup password typed this session (to look inside password-protected backups). Kept in memory only.
+let backupPassword = null;
 let blocker = null;
 // Keeps the computer from sleeping while a copy, backup or restore runs.
 function startJob(kind) {
@@ -390,9 +392,28 @@ const handlers = {
     let last = 0;
     try {
       return await bk.runBackup(S.device, tools, backupFolder(), job, (percent, phase) => {
-        const now = Date.now(); if (now - last > 250) { last = now; send('backup:progress', { percent, phase }); }
-      });
+        const now = Date.now(); if (now - last > 250 || percent == null) { last = now; send('backup:progress', { percent, phase }); }
+      }, { onWaiting: (waiting) => send('backup:waiting', waiting) });
     } finally { endJob('backup'); }
+  },
+  // Whether backups carry passwords, Wi-Fi and Health (backup encryption).
+  'backup:preflight': async () => (S.device && !isAndroid() && tools ? { encrypted: await bk.encryptionOn(S.device, tools) } : { encrypted: null }),
+  'backup:encrypt': async ({ on, password }) => {
+    if (!S.device || isAndroid() || !tools) return 'Connect an iPhone or iPad first.';
+    if (working()) return 'Wait for the backup to finish first.';
+    const job = startJob('backup');
+    try {
+      const problem = await bk.setEncryption(!!on, String(password || ''), S.device, tools, job);
+      if (!problem) backupPassword = on ? String(password) : null;
+      return problem;
+    } finally { endJob('backup'); }
+  },
+  // Checks a backup (complete, nothing missing, what's in it). The password typed this session is reused, never saved.
+  'backup:check': async ({ path: folder, password }) => {
+    if (password) backupPassword = String(password);
+    const known = bk.existing(backupFolder()).some((b) => b.path === folder);
+    if (!known) return null;
+    return bk.inspect(folder, password || backupPassword);
   },
   'backup:restore': async ({ path: folder, password }) => {
     if (working() || !S.device || isAndroid()) return 'Connect an iPhone or iPad first.';

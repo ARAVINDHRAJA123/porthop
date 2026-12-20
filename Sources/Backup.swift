@@ -107,12 +107,62 @@ enum Backup {
         return lastError.map { "The restore did not finish: \($0.trimmingCharacters(in: .whitespaces))" } ?? "The restore did not finish. Keep the device unlocked and connected, then try again."
     }
 
-    /// Returns nil on success, otherwise a plain-language reason.
-    static func run(device: Device, tools: Tools, folder: URL, job: ExportJob,
-                    progress: @escaping (Double?, String) -> Void) -> String? {
-        guard let tool = tools.backup else { return "The backup tool is missing from this copy of the app." }
+    /// Returns nil on success, otherwise a plain-language reason. If the device drops off part-way (a loose cable, a restart,
+    /// the screen locking), it waits for the device to come back and carries on: the files already received are kept, so
+    /// each new attempt only fetches what is still missing. `waiting` is told when that wait starts and ends.
+    static func run(device: Device, tools: Tools, folder: URL, job: ExportJob, attempts: Int = 20, reconnectWait: TimeInterval = 900,
+                    waiting: ((Bool) -> Void)? = nil, progress: @escaping (Double?, String) -> Void) -> String? {
+        guard tools.backup != nil else { return "The backup tool is missing from this copy of the app." }
         do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         catch { return "The backup folder could not be created: \(error.localizedDescription)" }
+        var attempt = 1
+        while true {
+            let (ok, text) = runOnce(device: device, tools: tools, folder: folder, job: job, progress: progress)
+            if ok { return nil }
+            if job.isCancelled { return "Backup stopped. Run it again to continue; finished files are kept." }
+            let dropped = droppedConnection(text) || !isPresent(device, tools: tools)
+            guard dropped, attempt < attempts else { return explain(text, dropped: dropped) }
+            waiting?(true)
+            progress(nil, "The connection dropped. Plug the device back in and unlock it; the backup carries on from where it stopped.")
+            let deadline = Date().addingTimeInterval(reconnectWait)
+            while !isPresent(device, tools: tools) {
+                if job.isCancelled { waiting?(false); return "Backup stopped. Run it again to continue; finished files are kept." }
+                if Date() > deadline { waiting?(false); return "The device didn't come back within \(Int(reconnectWait / 60)) minutes. Plug it in, unlock it and choose Back Up Now: the files already saved are kept." }
+                Thread.sleep(forTimeInterval: 2)
+            }
+            Thread.sleep(forTimeInterval: 3)   // give the device a moment to finish reconnecting
+            waiting?(false)
+            attempt += 1
+            progress(nil, "Reconnected. Carrying on (try \(attempt))…")
+        }
+    }
+
+    /// Whether the tool's output means the device went away rather than refused.
+    static func droppedConnection(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return ["could not receive from mobilebackup2", "could not connect to lockdownd", "no device found", "device not found",
+                "could not start service", "mobilebackup2_error_mux", "connection reset", "broken pipe"].contains { t.contains($0) }
+    }
+
+    static func isPresent(_ device: Device, tools: Tools) -> Bool {
+        let args = device.isNetwork ? ["-n"] : ["-l"]
+        return Shell.run(tools.ideviceId, args, timeout: 8)?.output.contains(device.udid) ?? false
+    }
+
+    private static func explain(_ text: String, dropped: Bool) -> String {
+        let lower = text.lowercased()
+        if lower.contains("passcode") || lower.contains("password protected") || lower.contains("locked") {
+            return "The device is locked. Unlock it, enter the passcode if it asks, and try again."
+        }
+        if lower.contains("no space") || lower.contains("disk full") { return "The backup folder's disk is full." }
+        if dropped { return "The device kept disconnecting. Try another cable or port, keep it unlocked, then choose Back Up Now: the files already saved are kept." }
+        let lastError = text.split(separator: "\n").last { $0.contains("ERROR") || $0.contains("Error") }
+        return lastError.map { "The backup did not finish: \($0.trimmingCharacters(in: .whitespaces))" } ?? "The backup did not finish. Keep the device unlocked and connected, then try again."
+    }
+
+    private static func runOnce(device: Device, tools: Tools, folder: URL, job: ExportJob,
+                                progress: @escaping (Double?, String) -> Void) -> (Bool, String) {
+        guard let tool = tools.backup else { return (false, "") }
         var tail = ""
         var success = false
         let lock = NSLock()
@@ -122,19 +172,11 @@ enum Backup {
             if chunk.contains("Backup Successful") { success = true }
             let percent = Backup.lastPercent(in: tail)
             let line = tail.split(whereSeparator: { $0 == "\n" || $0 == "\r" }).last.map(String.init) ?? ""
-            let phase = line.contains("Receiving") ? "Receiving files…" : (line.contains("Sending") ? "Preparing…" : "Backing up…")
+            let phase = (percent ?? 0) >= 1 ? "Finishing up…" : (line.contains("Receiving") || percent != nil ? "Copying files…" : "Getting ready…")
             progress(percent, phase)
         }
         job.clear()
-        if job.isCancelled { return "Backup stopped. Run it again to continue; finished files are kept." }
-        if success && status == 0 { return nil }
         lock.lock(); let text = tail; lock.unlock()
-        let lower = text.lowercased()
-        if lower.contains("passcode") || lower.contains("password protected") || lower.contains("locked") {
-            return "The device is locked. Unlock it, enter the passcode if it asks, and try again."
-        }
-        if lower.contains("no space") || lower.contains("disk full") { return "The backup folder's disk is full." }
-        let lastError = text.split(separator: "\n").last { $0.contains("ERROR") || $0.contains("Error") }
-        return lastError.map { "The backup did not finish: \($0.trimmingCharacters(in: .whitespaces))" } ?? "The backup did not finish. Keep the device unlocked and connected, then try again."
+        return (success && status == 0, text)
     }
 }

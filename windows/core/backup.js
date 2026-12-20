@@ -73,10 +73,21 @@ function existing(folder) {
   return out.sort((a, b) => (b.date || 0) - (a.date || 0));
 }
 
-/// Runs a backup. Resolves to null on success, otherwise a plain-language reason.
-async function runBackup(device, tools, folder, job, onProgress) {
-  if (!tools.backup) return 'The backup tool is missing from this copy of the app.';
-  try { fs.mkdirSync(folder, { recursive: true }); } catch (e) { return `The backup folder could not be created: ${e.message}`; }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const DROPPED = ['could not receive from mobilebackup2', 'could not connect to lockdownd', 'no device found', 'device not found',
+  'could not start service', 'mobilebackup2_error_mux', 'connection reset', 'broken pipe'];
+function droppedConnection(text) { const t = String(text).toLowerCase(); return DROPPED.some((d) => t.includes(d)); }
+
+function explain(tail, dropped) {
+  const lower = tail.toLowerCase();
+  if (lower.includes('passcode') || lower.includes('password protected') || lower.includes('locked')) return 'The device is locked. Unlock it, enter the passcode if it asks, and try again.';
+  if (lower.includes('no space') || lower.includes('disk full')) return "The backup folder's disk is full.";
+  if (dropped) return 'The device kept disconnecting. Try another cable or port, keep it unlocked, then choose Back Up Now: the files already saved are kept.';
+  const err = tail.split('\n').filter((l) => /ERROR|Error/.test(l)).pop();
+  return err ? `The backup did not finish: ${err.trim()}` : 'The backup did not finish. Keep the device unlocked and connected, then try again.';
+}
+
+async function backupOnce(device, tools, folder, job, onProgress) {
   let tail = '', success = false;
   const r = await run(tools.backup, [...ios.base(device), 'backup', folder], {
     onStart: (c) => job.track(c),
@@ -85,17 +96,113 @@ async function runBackup(device, tools, folder, job, onProgress) {
       if (chunk.includes('Backup Successful')) success = true;
       const all = [...tail.matchAll(/(\d{1,3})% Finished/g)];
       const percent = all.length ? Math.min(1, Number(all[all.length - 1][1]) / 100) : null;
-      const line = tail.split(/[\r\n]+/).filter(Boolean).pop() || '';
-      onProgress(percent, line.includes('Receiving') ? 'Receiving files…' : line.includes('Sending') ? 'Preparing…' : 'Backing up…');
+      onProgress(percent, percent >= 1 ? 'Finishing up…' : percent != null ? 'Copying files…' : 'Getting ready…');
     },
   });
-  if (job.cancelled) return 'Backup stopped. Run it again to continue; finished files are kept.';
-  if (success && r.ok) return null;
-  const lower = tail.toLowerCase();
-  if (lower.includes('passcode') || lower.includes('password protected') || lower.includes('locked')) return 'The device is locked. Unlock it, enter the passcode if it asks, and try again.';
-  if (lower.includes('no space') || lower.includes('disk full')) return "The backup folder's disk is full.";
-  const err = tail.split('\n').filter((l) => /ERROR|Error/.test(l)).pop();
-  return err ? `The backup did not finish: ${err.trim()}` : 'The backup did not finish. Keep the device unlocked and connected, then try again.';
+  return { ok: success && r.ok, tail };
+}
+
+/// Runs a backup. Resolves to null on success, otherwise a plain-language reason. If the device drops off part-way it
+/// waits for it to come back and carries on; the files already received are kept, so each attempt only fetches the rest.
+async function runBackup(device, tools, folder, job, onProgress, { attempts = 20, reconnectWait = 900, onWaiting = null } = {}) {
+  if (!tools.backup) return 'The backup tool is missing from this copy of the app.';
+  try { fs.mkdirSync(folder, { recursive: true }); } catch (e) { return `The backup folder could not be created: ${e.message}`; }
+  for (let attempt = 1; ; attempt++) {
+    const { ok, tail } = await backupOnce(device, tools, folder, job, onProgress);
+    if (ok) return null;
+    if (job.cancelled) return 'Backup stopped. Run it again to continue; finished files are kept.';
+    const dropped = droppedConnection(tail) || !(await ios.isConnected(device, tools));
+    if (!dropped || attempt >= attempts) return explain(tail, dropped);
+    if (onWaiting) onWaiting(true);
+    onProgress(null, 'The connection dropped. Plug the device back in and unlock it; the backup carries on from where it stopped.');
+    const deadline = Date.now() + reconnectWait * 1000;
+    while (!(await ios.isConnected(device, tools))) {
+      if (job.cancelled) { if (onWaiting) onWaiting(false); return 'Backup stopped. Run it again to continue; finished files are kept.'; }
+      if (Date.now() > deadline) { if (onWaiting) onWaiting(false); return `The device didn't come back within ${Math.round(reconnectWait / 60)} minutes. Plug it in, unlock it and choose Back Up Now: the files already saved are kept.`; }
+      await sleep(2000);
+    }
+    await sleep(3000);
+    if (onWaiting) onWaiting(false);
+    onProgress(null, `Reconnected. Carrying on (try ${attempt + 1})…`);
+  }
+}
+
+/// Whether the device puts passwords, Wi-Fi and Health into its backups. null when it didn't say.
+async function encryptionOn(device, tools) {
+  const r = await run(tools.ideviceInfo, [...ios.base(device), '-q', 'com.apple.mobile.backup', '-k', 'WillEncrypt'], { timeout: 10 });
+  if (!r.ok) return null;
+  const v = r.output.trim().toLowerCase();
+  return v === 'true' ? true : (v === 'false' || v === '' ? false : null);
+}
+
+/// Turns backup passwords on or off. The device asks for its own passcode on its screen. The password goes through the
+/// environment, never the command line. Resolves to null on success.
+async function setEncryption(on, password, device, tools, job) {
+  if (!tools.backup) return 'The backup tool is missing from this copy of the app.';
+  if (!password) return 'Enter a password.';
+  const r = await run(tools.backup, [...ios.base(device), 'encryption', on ? 'on' : 'off'], { env: { BACKUP_PASSWORD: password }, onStart: (c) => job.track(c) });
+  const t = r.output.toLowerCase();
+  if (job.cancelled) return 'Stopped. Nothing was changed.';
+  if (t.includes('successfully') || t.includes('already') || (r.ok && !t.includes('error'))) return null;
+  if (t.includes('wrong') || t.includes('invalid') || t.includes('incorrect')) return on ? "The device didn't accept the request." : "That isn't the current backup password.";
+  if (t.includes('passcode') || t.includes('locked') || t.includes('cancel')) return "The device's passcode wasn't entered. Unlock it and try again: it asks on its own screen.";
+  return `The device didn't turn ${on ? 'on' : 'off'} password protection. Keep it unlocked and try again.`;
+}
+
+/// Checks a finished backup: did it finish, is every file it lists on disk, and what does it hold (same rules as the Mac app).
+async function inspect(folder, password) {
+  const r = { finished: false, encrypted: false, opened: false, needsPassword: false, wrongPassword: false, bytes: 0, files: 0, missing: 0,
+    date: null, passwordsIncluded: false, healthIncluded: false, items: [] };
+  const status = readPlist(path.join(folder, 'Status.plist'));
+  r.finished = status ? status.SnapshotState === 'finished' : fs.existsSync(path.join(folder, 'Manifest.db'));
+  r.encrypted = (readPlist(path.join(folder, 'Manifest.plist')) || {}).IsEncrypted === true;
+  const info = readPlist(path.join(folder, 'Info.plist')) || {};
+  r.date = info['Last Backup Date'] instanceof Date ? info['Last Backup Date'].getTime() : null;
+  const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.name.startsWith('.')) continue; const p = path.join(d, e.name);
+    if (e.isDirectory()) walk(p); else if (e.isFile()) { r.files++; r.bytes += fileSize(p); } } };
+  try { walk(folder); } catch {}
+  const o = await BackupReader.open(folder, password);
+  if (o.needsPassword) { r.needsPassword = true; return finish(r); }
+  if (o.wrongPassword) { r.needsPassword = true; r.wrongPassword = true; return finish(r); }
+  if (!o.reader) return finish(r);
+  const bk = o.reader;
+  try {
+    r.opened = true;
+    for (const row of bk.manifest.prepare('SELECT fileID FROM Files WHERE flags = 1').iterate()) if (!fs.existsSync(bk.stored(row.fileID))) r.missing++;
+    const n = (sql) => { try { const v = bk.manifest.prepare(sql).get(); return v ? Number(Object.values(v)[0]) : 0; } catch { return 0; } };
+    const count = async (domain, rel, sqls) => {
+      const db = await bk.database(domain, rel);
+      if (!db) return null;
+      for (const q of sqls) { try { const v = db.prepare(q).get(); if (v) return Number(Object.values(v)[0]); } catch {} }
+      return null;
+    };
+    r.passwordsIncluded = r.encrypted && n("SELECT count(*) FROM Files WHERE domain='KeychainDomain' AND flags=1") > 0;
+    r.healthIncluded = r.encrypted && n("SELECT count(*) FROM Files WHERE domain LIKE 'HealthDomain%' AND flags=1") > 0;
+    const add = (id, title, value, unit) => { if (value > 0) r.items.push({ id, title, detail: `${value.toLocaleString()} ${value === 1 ? unit : unit + 's'}`, ok: true }); };
+    add('apps', 'Apps with their data', Array.isArray(info['Installed Applications']) ? info['Installed Applications'].length : n("SELECT count(DISTINCT domain) FROM Files WHERE domain LIKE 'AppDomain-%'"), 'app');
+    add('photos', 'Photos & videos on the device', (await count('CameraRollDomain', 'Media/PhotoData/Photos.sqlite', ['SELECT count(*) FROM ZASSET WHERE ZTRASHEDSTATE=0', 'SELECT count(*) FROM ZASSET']))
+      ?? n("SELECT count(*) FROM Files WHERE domain='CameraRollDomain' AND relativePath LIKE 'Media/DCIM/%' AND flags=1"), 'item');
+    add('messages', 'Messages', await count('HomeDomain', 'Library/SMS/sms.db', ['SELECT count(*) FROM message']), 'message');
+    add('whatsapp', 'WhatsApp', await count('AppDomainGroup-group.net.whatsapp.WhatsApp.shared', 'ChatStorage.sqlite', ['SELECT count(*) FROM ZWAMESSAGE']), 'message');
+    add('contacts', 'Contacts', await count('HomeDomain', 'Library/AddressBook/AddressBook.sqlitedb', ['SELECT count(*) FROM ABPerson']), 'contact');
+    add('notes', 'Notes', await count('AppDomainGroup-group.com.apple.notes', 'NoteStore.sqlite',
+      ['SELECT count(*) FROM ZICCLOUDSYNCINGOBJECT WHERE ZTITLE1 IS NOT NULL AND IFNULL(ZMARKEDFORDELETION,0)=0', 'SELECT count(*) FROM ZICNOTEDATA']), 'note');
+    add('memos', 'Voice memos', n("SELECT count(*) FROM Files WHERE domain LIKE '%VoiceMemos%' AND relativePath LIKE '%.m4a' AND flags=1"), 'recording');
+    add('files', 'Files app (On My device)', n("SELECT count(*) FROM Files WHERE domain='AppDomainGroup-group.com.apple.FileProvider.LocalStorage' AND flags=1"), 'file');
+    r.items.push({ id: 'passwords', title: 'Saved passwords & Wi-Fi', detail: r.passwordsIncluded ? 'Included' : (r.encrypted ? 'Not found' : 'Not included: needs password protection'), ok: r.passwordsIncluded });
+    r.items.push({ id: 'health', title: 'Health', detail: r.healthIncluded ? 'Included' : (r.encrypted ? 'None on this device' : 'Not included: needs password protection'), ok: r.healthIncluded || r.encrypted });
+  } finally { bk.close(); }
+  return finish(r);
+}
+
+function finish(r) {
+  r.good = r.finished && (!r.opened || r.missing === 0);
+  r.verdict = !r.finished ? "This backup didn't finish. Run Back Up Now again: it carries on from where it stopped."
+    : r.opened && r.missing > 0 ? `${r.missing} files listed in this backup are missing from the folder. Run Back Up Now again to replace them.`
+    : !r.opened && r.encrypted ? 'The backup finished and is protected by its password. Enter the password to check what’s inside.'
+    : r.encrypted ? 'Complete and checked. Passwords, Wi-Fi and Health are included.'
+    : 'Complete and checked. Saved passwords, Wi-Fi and Health aren’t included: turn on password protection to add them.';
+  return r;
 }
 
 /// Puts a backup back onto a device, replacing its settings and app data. Resolves to null on success, otherwise a reason.
@@ -658,4 +765,4 @@ function csv(group) {
   return [group.columns, ...group.rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
-module.exports = { KINDS, existing, runBackup, runRestore, BackupReader, csv, purgeTemp, unwrap, textFromArchive, stamp };
+module.exports = { KINDS, existing, runBackup, runRestore, droppedConnection, encryptionOn, setEncryption, inspect, BackupReader, csv, purgeTemp, unwrap, textFromArchive, stamp };

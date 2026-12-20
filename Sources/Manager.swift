@@ -89,6 +89,17 @@ final class DeviceManager: ObservableObject {
     @Published var backupMessage = ""
     @Published var backupFailed = false
     var backupJob: ExportJob?
+    /// The device dropped off part-way and the backup is waiting for it to come back.
+    @Published var backupWaiting = false
+    @Published var backupSavedBytes: Int64 = 0
+    @Published var backupSpeed: Double = 0
+    @Published var backupPreflight: BackupPreflight?
+    @Published var backupReport: BackupReport?
+    @Published var backupReportFolder: URL?
+    @Published var backupChecking = false
+    @Published var encryptBusy = false
+    @Published var encryptStatus = ""
+    var encryptJob: ExportJob?
 
     // Data read out of a backup
     @Published var dataKind: BackupKind?

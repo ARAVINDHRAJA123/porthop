@@ -40,6 +40,7 @@ async function autoHops(s) {
 api.on('export:progress', (p) => { if (live.export) { live.export = p; updateLive(); } });
 api.on('files:progress', (t) => filesProgress && filesProgress(t));
 api.on('backup:progress', (p) => backupProgress && backupProgress(p));
+api.on('backup:waiting', (w) => backupWaiting && backupWaiting(w));
 (async () => {
   state = await api.call('state');
   document.body.append(askPanel);
