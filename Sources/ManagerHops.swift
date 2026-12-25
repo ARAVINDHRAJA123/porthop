@@ -131,18 +131,15 @@ extension DeviceManager {
         job?.cancel()
     }
 
-    func retryFailed(_ summary: ExportSummary) {
-        let assets = summary.failures.map(\.asset)
-        self.summary = nil
-        startExport(assets, to: summary.destination)
-    }
-
     func shutdown() {
         dataReader = nil
         BackupReader.purgeTemp()
         job?.cancel()
         transferJob?.cancel()
         backupJob?.cancel()
+        vaultJob?.cancel()
+        musicJob?.cancel()
+        if cleanupBusy { stopRemoval() }
         ThumbnailLoader.purgeDiskCache()
     }
 
@@ -171,7 +168,7 @@ extension DeviceManager {
                 update = nil
                 if manual { inform("PortHop \(Updates.current) is the latest version.", "There is nothing to update.") }
             case .failed(let why):
-                if manual { inform("Couldn’t check for updates", why) }
+                if manual, askAgain("Couldn’t check for updates", why) { checkForUpdates(manual: true) }
             }
         }
     }
@@ -190,6 +187,16 @@ extension DeviceManager {
         case .alertSecondButtonReturn: if canInstall { NSWorkspace.shared.open(r.url) }
         default: break
         }
+    }
+
+    /// A failure that has no page of its own: what happened, and a choice to try again.
+    func askAgain(_ title: String, _ text: String, cause: Trouble.Cause? = nil) -> Bool {
+        let a = NSAlert(), t = cause.map { Trouble($0, why: text, phone: phoneWord) } ?? Trouble(text, phone: phoneWord)
+        a.messageText = title
+        a.informativeText = text + "\n\n" + t.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+        a.addButton(withTitle: "Try Again")
+        a.addButton(withTitle: "Not Now")
+        return a.runModal() == .alertFirstButtonReturn
     }
 
     func inform(_ title: String, _ text: String) {

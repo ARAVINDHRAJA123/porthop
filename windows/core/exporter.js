@@ -48,15 +48,19 @@ function fileStem(pattern, a, album, device, original) {
   return !s || s === '.' || s === '..' ? null : s;
 }
 
-/// Swaps each edited item for its rendered edit (PhotoData/Mutations/.../Adjustments/FullSizeRender.*) when it is on the device.
+/// Where iOS keeps the rendered edit of a photo or video.
+function renderCandidates(a) {
+  const base = `PhotoData/Mutations/${a.directory.replace(/^\//, '')}/${a.filename.replace(/\.[^.]*$/, '')}/Adjustments/FullSizeRender`;
+  return a.isVideo ? [base + '.mov'] : [base + '.heic', base + '.jpg'];
+}
+
+/// Swaps each edited item for its rendered edit when it is on the device.
 async function withEdits(assets, device, tools) {
   const out = [];
   for (const a of assets) {
     if (!a.isEdited) { out.push(a); continue; }
-    const dir = a.directory.startsWith('/') ? a.directory.slice(1) : a.directory;
-    const base = `PhotoData/Mutations/${dir}/${a.filename.replace(/\.[^.]*$/, '')}/Adjustments/FullSizeRender`;
     let swapped = a;
-    for (const remote of a.isVideo ? [base + '.mov'] : [base + '.heic', base + '.jpg']) {
+    for (const remote of renderCandidates(a)) {
       const size = await ios.remoteSize(remote, device, tools);
       if (size > 0) {
         const ext = remote.split('.').pop(), rename = (n) => n.replace(/\.[^.]*$/, '') + '.' + ext;
@@ -106,23 +110,60 @@ async function stagedSizes(dir) {
   return sizes;
 }
 
+const pathKey = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+
+/// What earlier copies left in a folder, by each file's path on the device.
+function readRecord(dest) {
+  const record = new Map();
+  // Shared with the Mac edition: an object keyed by the file's path on the device. Older copies of either app wrote
+  // a list (Windows) or keyed by photo ID (Mac); both still load, and the file is rewritten in the shared shape.
+  for (const name of [LEGACY_MANIFEST, MANIFEST]) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(dest, name), 'utf8'));
+      for (const e of Array.isArray(raw) ? raw : Object.values(raw)) if (e && e.sourceRemotePath) record.set(e.sourceRemotePath, e);
+    } catch {}
+  }
+  return record;
+}
+
+/// Where the copy of one item goes under these options, and whether it is converted on the way.
+function place(a, options, dest) {
+  const sub = options.subfolder === 'yearMonth' ? a.yearMonth : options.subfolder === 'iphoneFolder' ? safeName(path.posix.basename(a.directory))
+    : options.subfolder === 'custom' ? patternFolder(options.folderPattern, a, options.albumName, options.deviceName) : '';
+  let baseName = safeName(options.useOriginalNames ? a.originalFilename : a.filename);
+  const renamed = fileStem(options.namePattern, a, options.albumName, options.deviceName, baseName);
+  if (renamed) baseName = renamed + path.extname(baseName);
+  const convert = !!options.convertHEIC && a.isHEIC;
+  if (convert) baseName = baseName.replace(/\.[^.]*$/, '') + '.jpg';
+  return { preferred: path.join(dest, sub, baseName), convert };
+}
+
+/// The file an earlier copy of this item left, if it still stands at its full size, and whether only its name and size say so.
+/// The size on the device is compared too: another phone's IMG_0001 is not this one's.
+function earlier(item, { record, dest, options, taken, size = fileSize }) {
+  if (options.skipExisting === false) return null;
+  const e = record.get(item.remote);
+  const same = e && (item.live ? item.samePhoto !== false : e.sourceSize == null || e.sourceSize === item.size);
+  if (same && e.exportedSize > 0 && size(path.join(dest, e.exportedPath)) === e.exportedSize) return { path: e.exportedPath, unrecorded: false };
+  if (item.size > 0 && !item.convert && !taken.has(pathKey(item.preferred)) && size(item.preferred) === item.size) {
+    return { path: path.relative(dest, item.preferred).split(path.sep).join('/'), unrecorded: true };
+  }
+  return null;
+}
+
+const FULL = 'The drive is full.';
+/// Free space on the disk that holds a folder; null when it is gone.
+function roomAt(p) { try { const s = fs.statfsSync(p); return Number(s.bavail) * Number(s.bsize); } catch { return null; } }
+
 async function exportAssets({ assets, dest, options = {}, device, tools, job, onProgress = () => {}, stallLimit = 75 }) {
   const started = Date.now();
   const summary = { destination: dest, total: assets.length, copied: 0, skipped: 0, liveVideos: 0, failures: [], notAttempted: 0,
-    cancelled: false, disconnected: false, stalled: false, fatalError: null, bytesCopied: 0, elapsed: 0 };
+    cancelled: false, disconnected: false, stalled: false, folderLost: false, folderFull: false, liveMissed: 0, files: [], fatalError: null, bytesCopied: 0, elapsed: 0 };
   try { fs.mkdirSync(dest, { recursive: true }); fs.accessSync(dest, fs.constants.W_OK); }
   catch (e) { summary.fatalError = `The destination folder cannot be written to (${e.code || e.message}).`; return summary; }
 
   const manifestPath = path.join(dest, MANIFEST);
-  const manifest = new Map();
-  // Shared with the Mac edition: an object keyed by the file's path on the device. Older copies of either app wrote
-  // a list (Windows) or keyed by photo ID (Mac); both still load, and the file is rewritten in the shared shape.
-  for (const file of [path.join(dest, LEGACY_MANIFEST), manifestPath]) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-      for (const e of Array.isArray(raw) ? raw : Object.values(raw)) if (e && e.sourceRemotePath) manifest.set(e.sourceRemotePath, e);
-    } catch {}
-  }
+  const manifest = readRecord(dest);
   try { for (const n of fs.readdirSync(dest)) if (n.startsWith(STAGING) || n.startsWith(LEGACY_STAGING)) fs.rmSync(path.join(dest, n), { recursive: true, force: true }); } catch {}
   const saveManifest = () => {
     try {
@@ -135,7 +176,7 @@ async function exportAssets({ assets, dest, options = {}, device, tools, job, on
   fs.mkdirSync(staging, { recursive: true });
 
   const reserved = new Set();
-  const key = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
+  const key = pathKey;
   const unique = (preferred) => {
     const ext = path.extname(preferred), stem = preferred.slice(0, preferred.length - ext.length);
     let c = preferred;
@@ -153,28 +194,20 @@ async function exportAssets({ assets, dest, options = {}, device, tools, job, on
       sourceRemotePath: item.remote, sourceSize: item.size, exportedSize: fileSize(finalPath) });
   };
   if (options.editedVersions) assets = await withEdits(assets, device, tools);
+  const taken = new Set();
   for (const a of assets) {
-    const sub = options.subfolder === 'yearMonth' ? a.yearMonth : options.subfolder === 'iphoneFolder' ? safeName(path.posix.basename(a.directory))
-      : options.subfolder === 'custom' ? patternFolder(options.folderPattern, a, options.albumName, options.deviceName) : '';
-    let baseName = safeName(options.useOriginalNames ? a.originalFilename : a.filename);
-    const renamed = fileStem(options.namePattern, a, options.albumName, options.deviceName, baseName);
-    if (renamed) baseName = renamed + path.extname(baseName);
-    const convert = !!options.convertHEIC && a.isHEIC;
-    if (convert) baseName = baseName.replace(/\.[^.]*$/, '') + '.jpg';
-    const items = [{ asset: a, remote: a.remotePath, size: a.fileSize, live: false, convert, preferred: path.join(dest, sub, baseName) }];
+    const { preferred, convert } = place(a, options, dest);
+    const items = [{ asset: a, remote: a.remotePath, size: a.fileSize, live: false, convert, preferred }];
     if (options.includeLiveVideo && a.isLivePhoto) {
-      const stem = (s) => s.replace(/\.[^.]*$/, '');
-      items.push({ asset: a, remote: stem(a.originalRemote || a.remotePath) + '.MOV', size: 0, live: true, preferred: path.join(dest, sub, stem(baseName) + '.MOV') });
+      const stem = (s) => s.replace(/\.[^.]*$/, ''), was = manifest.get(a.remotePath);
+      items.push({ asset: a, remote: stem(a.originalRemote || a.remotePath) + '.MOV', size: 0, live: true, samePhoto: !was || was.sourceSize == null || was.sourceSize === a.fileSize, preferred: stem(preferred) + '.MOV' });
     }
     for (const item of items) {
-      const known = options.skipExisting !== false && manifest.get(item.remote);
-      if (known && fileSize(path.join(dest, known.exportedPath)) === known.exportedSize && known.exportedSize > 0) {
-        if (!item.live) { summary.skipped++; report.set(a.id, { status: 'skipped', asset: a, savedAs: known.exportedPath, note: '' }); }
-        continue;
-      }
-      if (options.skipExisting !== false && item.size > 0 && fileSize(item.preferred) === item.size) {
-        record(item, item.preferred);
-        if (!item.live) { summary.skipped++; report.set(a.id, { status: 'skipped', asset: a, savedAs: path.relative(dest, item.preferred).split(path.sep).join('/'), note: '' }); }
+      const there = earlier(item, { record: manifest, dest, options, taken });
+      taken.add(key(item.preferred));
+      if (there) {
+        if (there.unrecorded) record(item, item.preferred);
+        if (!item.live) { summary.skipped++; report.set(a.id, { status: 'skipped', asset: a, savedAs: there.path, note: '' }); }
         continue;
       }
       item.final = unique(item.preferred);
@@ -227,10 +260,24 @@ async function exportAssets({ assets, dest, options = {}, device, tools, job, on
     } catch { item.state = 'missed'; return; }
     item.state = 'done';
     record(item, item.final);
+    summary.files.push({ id: item.asset.id, remote: item.remote, path: manifest.get(item.remote).exportedPath, live: item.live });
     bytesDone += got;
     summary.bytesCopied += got;
     if (item.live) summary.liveVideos++;
     else { summary.copied++; report.set(item.asset.id, { status: 'copied', asset: item.asset, savedAs: path.relative(dest, item.final).split(path.sep).join('/'), note: '' }); }
+  };
+
+  const ended = () => summary.stalled || summary.folderLost || summary.folderFull;
+  /// Whether one of these didn't fit. One that isn't on the phone (only in iCloud) says nothing about the drive.
+  const tooFull = async (batch) => {
+    const room = roomAt(staging);
+    if (room == null) return false;
+    for (const i of batch) {
+      const got = fileSize(i.staged);
+      if (got >= Math.max(1, i.size) || !(room < 1e6 || room < i.size - got + 1e6)) continue;
+      if (got > 0 || (await ios.remoteSize(i.remote, device, tools)) > 0) return true;
+    }
+    return false;
   };
 
   const copyBatch = async (batch) => {
@@ -242,10 +289,14 @@ async function exportAssets({ assets, dest, options = {}, device, tools, job, on
       if (!item.live) active.add(item);
     }
     await run(tools.afc, ios.base(device), { stdin: cmds + 'quit\n', onStart: (c) => job.track(c) });
-    const interrupted = job.cancelled || summary.stalled;
+    // The drive's end comes first: with it unplugged or full, nothing the phone sends can arrive.
+    if (!job.cancelled && !summary.folderFull && !fs.existsSync(staging)) summary.folderLost = true;
+    if (!job.cancelled && !ended() && await tooFull(batch)) summary.folderFull = true;
+    if (summary.folderLost || summary.folderFull) job.killAll();
+    const interrupted = job.cancelled || ended();
     await convertHEICs(batch.filter((i) => i.convert && i.size > 0 && fileSize(i.staged) === i.size).map((i) => [i.staged, i.staged + '.jpg']));
     for (const item of batch) { await settle(item, interrupted); active.delete(item); }
-    saveManifest();   // after every batch, so a crash or power cut keeps the record of what already landed
+    if (!summary.folderLost) saveManifest();   // after every batch, so a crash or power cut keeps the record of what already landed
   };
 
   let lastSeen = -1, lastChange = Date.now();
@@ -264,26 +315,35 @@ async function exportAssets({ assets, dest, options = {}, device, tools, job, on
     for (let i = 0; i < queue.length; i += CHUNK) chunks.push(queue.slice(i, i + CHUNK));
     let next = 0;
     const worker = async () => {
-      while (next < chunks.length && !job.cancelled && !summary.stalled) await copyBatch(chunks[next++]);
+      while (next < chunks.length && !job.cancelled && !ended()) await copyBatch(chunks[next++]);
     };
     await Promise.all(Array.from({ length: Math.min(STREAMS, chunks.length) }, worker));
 
     let missed = queue.filter((i) => i.state === 'missed');
-    if (missed.length && !job.cancelled && !summary.stalled) {
+    if (missed.length && !job.cancelled && !ended()) {
       if (!(await ios.isConnected(device, tools))) summary.disconnected = true;
       else {
         lastChange = Date.now();
         await copyBatch(missed);
         missed = queue.filter((i) => i.state === 'missed');
-        if (missed.length && !(await ios.isConnected(device, tools))) summary.disconnected = true;
+        if (missed.length && !ended() && !(await ios.isConnected(device, tools))) summary.disconnected = true;
       }
     }
     summary.cancelled = job.cancelled;
+    if (!summary.cancelled && !ended() && !summary.disconnected) {
+      // A Live Photo without its video on the phone is nothing to report; one whose video is there and didn't arrive is.
+      const lost = queue.filter((i) => i.live && i.state !== 'done'), folders = new Map();
+      for (const i of lost) {
+        const dir = '/' + path.posix.dirname(i.remote);
+        if (!folders.has(dir)) folders.set(dir, new Set((await ios.list(dir, null, device, tools)).filter((e) => e.size > 0).map((e) => e.name)));
+        if (folders.get(dir).has(path.posix.basename(i.remote))) summary.liveMissed++;
+      }
+    }
     for (const item of queue) {
       if (item.live) continue;
       if (item.state === 'waiting') summary.notAttempted++;
       else if (item.state === 'missed' || item.state === 'tried') {
-        if (summary.cancelled || summary.stalled) { summary.notAttempted++; continue; }
+        if (summary.cancelled || ended()) { summary.notAttempted++; continue; }
         const failed = (reason) => {
           summary.failures.push({ id: item.asset.id, filename: item.asset.filename, reason });
           report.set(item.asset.id, item.asset.isCloudOnly ? { status: 'cloud', asset: item.asset, savedAs: '', note: 'Stored only in iCloud. Turn off Optimise Storage on the device to copy it.' }
@@ -298,13 +358,14 @@ async function exportAssets({ assets, dest, options = {}, device, tools, job, on
     }
   } finally {
     clearInterval(watchdog);
-    saveManifest();
+    if (!summary.folderLost) saveManifest();
     try { fs.rmSync(staging, { recursive: true, force: true }); } catch {}
     summary.elapsed = (Date.now() - started) / 1000;
     staged = new Map();
     emit();
   }
-  if (options.saveReport !== false && summary.copied + summary.failures.length + summary.notAttempted > 0) {
+  summary.done = [...report.values()].filter((l) => l.status === 'copied' || l.status === 'skipped').map((l) => l.asset.id);
+  if (options.saveReport !== false && !summary.folderLost && summary.copied + summary.failures.length + summary.notAttempted > 0) {
     summary.reportPath = writeReport(summary, assets, report, dest, options.albumName);
   }
   return summary;
@@ -316,7 +377,7 @@ function writeReport(summary, assets, report, dest, album) {
   try {
     const folder = path.join(dest, 'PortHop Reports');
     fs.mkdirSync(folder, { recursive: true });
-    const why = summary.stalled ? 'The device stopped responding.' : summary.disconnected ? 'The device was disconnected.' : 'The copy was stopped first.';
+    const why = summary.folderFull ? FULL : summary.stalled ? 'The device stopped responding.' : summary.disconnected ? 'The device was disconnected.' : 'The copy was stopped first.';
     const lines = [...report.values()].filter((l) => l.status !== 'skipped');
     for (const a of assets) if (!report.has(a.id)) lines.push({ status: 'notCopied', asset: a, savedAs: '', note: why });
     const words = { copied: 'Copied', failed: 'Failed', cloud: 'Only in iCloud', notCopied: 'Not copied' };
@@ -338,4 +399,4 @@ function writeReport(summary, assets, report, dest, album) {
   } catch { return null; }
 }
 
-module.exports = { exportAssets, patternFolder, fileStem, TOKENS, MANIFEST, STAGING };
+module.exports = { exportAssets, patternFolder, fileStem, readRecord, place, earlier, renderCandidates, pathKey, TOKENS, MANIFEST, STAGING };

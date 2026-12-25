@@ -28,6 +28,9 @@ def do(a):
         else: shutil.copyfile(src,dst)
     elif c=="mkdir":
         os.makedirs(rp(a[1]))
+    elif c=="rm":
+        try: os.remove(rp(a[1]))
+        except OSError: print("Error: Failed to remove"); return
     elif c=="info":
         p=rp(a[1])
         if os.path.exists(p): print('{\n  "st_size": %d,\n  "st_ifmt": "S_IFREG"\n}'%os.path.getsize(p))

@@ -327,12 +327,16 @@ case "copy":
     if !json { FileHandle.standardError.write(Data("\n".utf8)) }
     if json {
         emit(["copied": s.copied, "skipped": s.skipped, "failed": s.failures.map { ["file": $0.asset.filename, "reason": $0.reason] }, "notCopied": s.notAttempted,
-              "bytes": s.bytesCopied, "report": (s.reportURL?.path as Any?) ?? NSNull(), "stopped": s.cancelled || s.disconnected || s.stalled, "error": (s.fatalError as Any?) ?? NSNull()])
+              "bytes": s.bytesCopied, "report": (s.reportURL?.path as Any?) ?? NSNull(), "stopped": s.stoppedShort, "error": (s.fatalError as Any?) ?? NSNull()])
     } else {
         if let e = s.fatalError { fail(e, 1) }
         print("Copied \(s.copied), already there \(s.skipped), couldn't copy \(s.failures.count)\(s.notAttempted > 0 ? ", not copied \(s.notAttempted)" : "") · \(Fmt.bytes(s.bytesCopied))")
         for f in s.failures.prefix(10) { print("  \(f.asset.filename): \(f.reason)") }
         if s.failures.count > 10 { print("  …and \(s.failures.count - 10) more") }
+        if s.folderLost || s.folderFull {
+            print(s.folderLost ? "The folder is no longer there: was its drive unplugged? Run the same command again to carry on."
+                               : "The drive is full. Make room, then run the same command again to carry on.")
+        }
         if let r = s.reportURL { print("Report: \(r.path)") }
     }
     exit(s.isClean ? 0 : 1)

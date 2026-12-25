@@ -17,10 +17,22 @@ struct BackupEntry: Identifiable {
     let iosVersion: String
     /// An earlier version kept by "Keep earlier versions" (see Backup.snapshot).
     var isSnapshot = false
+    var sizeKey: String { "\(path.path) \(date?.timeIntervalSince1970 ?? 0)" }
 }
 
 enum Backup {
     static let snapshotsFolder = "PortHop Snapshots"
+
+    static func size(of folder: URL) -> Int64 {
+        var total: Int64 = 0
+        guard let e = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        for case let u as URL in e { total += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0) }
+        return total
+    }
+
+    static func latest(_ all: [BackupEntry], of udid: String?) -> BackupEntry? {
+        all.filter { !$0.isSnapshot && (udid == nil || $0.path.lastPathComponent == udid) }.max { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
+    }
 
     static func existing(in folder: URL) -> [BackupEntry] {
         let fm = FileManager.default

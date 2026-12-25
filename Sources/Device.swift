@@ -201,6 +201,7 @@ enum AFC {
         let r = Shell.run(tools.afc, args, onStart: onStart)
         let ok = r?.ok == true && !(r?.output.contains("Error:") ?? true)
         if ok { existing.insert(name) }
+        else if !isDir.boolValue { _ = Shell.run(tools.afc, device.baseArgs + container(app) + ["--", "rm", remote], timeout: 20) }   // the part that arrived, so another try doesn't end up as “name (2)”
         return ok
     }
 
@@ -234,7 +235,8 @@ enum AFC {
             if name.isEmpty || name == "." || name == ".." { continue }
             let full = dirPath == "/" ? "/\(name)" : "\(dirPath)/\(name)"
             entries.append(AFCFileEntry(name: name, path: full, isDirectory: kind == "d", size: Int64(parts[4]) ?? 0,
-                                        modifiedDate: "\(parts[5]) \(parts[6]) \(parts[7])"))
+                                        modifiedDate: "\(parts[5]) \(parts[6]) \(parts[7])",
+                                        stamp: AFCFileEntry.stamp(parts[5...8].joined(separator: " "))))
         }
         entries.sort {
             if $0.isDirectory != $1.isDirectory { return $0.isDirectory }

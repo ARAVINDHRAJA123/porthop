@@ -1,0 +1,33 @@
+{
+ "stamps": [
+  ["10 Nov 2026 18:34:48", 20261110183448],
+  ["1 Jan 2024 00:00:05", 20240101000005],
+  ["2026-11-10 18:34", 20261110183400],
+  ["2009-02-01 07:05", 20090201070500],
+  ["", 0],
+  ["10 Foo 2026 18:34:48", 0],
+  ["?? ?? ??", 0]
+ ],
+ "listing": [
+  {"name": "Camera", "dir": true, "size": 4096, "modified": "2026-11-02 08:00"},
+  {"name": "Raw", "dir": true, "size": 8192, "modified": "2026-11-20 08:00"},
+  {"name": "Trips", "dir": true, "size": 64, "modified": ""},
+  {"name": "clip.mp4", "size": 900000000, "modified": "2026-11-10 18:34"},
+  {"name": "copy of clip.MP4", "size": 900000000, "modified": "10 Nov 2026 18:34:48"},
+  {"name": "IMG_2.HEIC", "size": 2400000, "modified": "2025-01-31 23:59"},
+  {"name": "IMG_10.jpg", "size": 3100000, "modified": "2026-12-01 09:15"},
+  {"name": "notes.pdf", "size": 0, "modified": "garbage"},
+  {"name": "README", "size": 12, "modified": "2024-02-29 12:00"},
+  {"name": "song.m4a", "size": 5200000, "modified": "2024-02-29 12:01"}
+ ],
+ "expect": {
+  "name up": ["Camera", "Raw", "Trips", "clip.mp4", "copy of clip.MP4", "IMG_2.HEIC", "IMG_10.jpg", "notes.pdf", "README", "song.m4a"],
+  "name down": ["Trips", "Raw", "Camera", "song.m4a", "README", "notes.pdf", "IMG_10.jpg", "IMG_2.HEIC", "copy of clip.MP4", "clip.mp4"],
+  "size down": ["Camera", "Raw", "Trips", "clip.mp4", "copy of clip.MP4", "song.m4a", "IMG_10.jpg", "IMG_2.HEIC", "README", "notes.pdf"],
+  "size up": ["Camera", "Raw", "Trips", "notes.pdf", "README", "IMG_2.HEIC", "IMG_10.jpg", "song.m4a", "clip.mp4", "copy of clip.MP4"],
+  "date down": ["Raw", "Camera", "Trips", "IMG_10.jpg", "copy of clip.MP4", "clip.mp4", "IMG_2.HEIC", "song.m4a", "README", "notes.pdf"],
+  "date up": ["Camera", "Raw", "Trips", "README", "song.m4a", "IMG_2.HEIC", "clip.mp4", "copy of clip.MP4", "IMG_10.jpg", "notes.pdf"],
+  "kind up": ["Camera", "Raw", "Trips", "song.m4a", "README", "notes.pdf", "IMG_2.HEIC", "IMG_10.jpg", "clip.mp4", "copy of clip.MP4"],
+  "kind down": ["Camera", "Raw", "Trips", "clip.mp4", "copy of clip.MP4", "IMG_10.jpg", "IMG_2.HEIC", "notes.pdf", "README", "song.m4a"]
+ }
+}

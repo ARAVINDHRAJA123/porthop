@@ -6,6 +6,8 @@ import AppKit
 extension DeviceManager {
     /// What the tools read from one phone (its apps, music, last spyware check) is dropped when another phone takes its place.
     func clearDeviceTools() {
+        // What went wrong on a device waits for that device to come back, and goes when another one takes its place.
+        if let now = device?.udid { setbacks = setbacks.filter { $0.value.device == nil || $0.value.device == now } }
         installedApps = []; appsLoaded = false; appsMessage = ""; appsMessageIsError = false
         songs = []; musicLoaded = false; musicMessage = ""
         spyReport = nil; spyMessage = ""; spyNeedsPassword = false
@@ -20,12 +22,14 @@ extension DeviceManager {
     func downloadIndicators() {
         guard !spyBusy else { return }
         spyBusy = true
+        clearSetback(.spy)
         spyMessage = "Downloading the latest indicator files…"
         Task {
             let problem = await Spyware.download(to: Spyware.folder)
             spyBusy = false
             loadSpySources()
-            spyMessage = problem ?? "Indicators updated: \(Fmt.count(spySources.reduce(0) { $0 + $1.count })) from \(spySources.count) investigations."
+            if let problem { spyMessage = ""; stuck(.spy, problem, cause: .internet, needsDevice: false) { self.downloadIndicators() }; return }
+            spyMessage = "Indicators updated: \(Fmt.count(spySources.reduce(0) { $0 + $1.count })) from \(spySources.count) investigations."
         }
     }
 
@@ -36,22 +40,24 @@ extension DeviceManager {
     }
 
     /// The newest finished backup of the connected iPhone (the check reads that, never the phone itself).
-    var spyBackup: BackupEntry? {
-        guard let d = device else { return nil }
-        return backups.filter { !$0.isSnapshot && $0.path.lastPathComponent == d.udid }.max { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
-    }
+    var spyBackup: BackupEntry? { device == nil ? nil : myBackup }
+
+    /// The newest backup of the connected device; without one, the newest there is. Another device's backup is never taken for
+    /// this one's: that would say a phone is safe when it isn't.
+    var myBackup: BackupEntry? { Backup.latest(backups, of: device?.udid) }
 
     func runSpywareCheck(password: String? = nil) {
         guard let device, let tools, !spyBusy else { return }
         let set = Spyware.load(from: Spyware.folder)
         guard !set.isEmpty else { spyMessage = "Download the indicators first."; return }
         spyBusy = true
+        clearSetback(.spy)
         spyNeedsPassword = false
         spyReport = nil
         spyMessage = device.isAndroid ? "Checking \(deviceName)…" : "Reading the backup…"
         let name = deviceName
         let entry = spyBackup
-        Task.detached(priority: .userInitiated) {
+        spyTask = Task.detached(priority: .userInitiated) {
             var report: Spyware.Report?
             var message = ""
             var needs = false
@@ -65,18 +71,29 @@ extension DeviceManager {
                 case .unreadable: message = "The backup could not be opened. Make a new one and try again."
                 }
             } else {
-                message = "Make a backup of \(name) first: the check reads the backup, so nothing on the iPhone changes."
+                message = "Make a backup of \(name) first: the check reads the backup, so nothing on the device changes."
+            }
+            if Task.isCancelled {
+                await MainActor.run { self.spyBusy = false; self.spyTask = nil; self.spyMessage = "Stopped. Nothing was changed." }
+                return
             }
             let final = report, finalMessage = message, finalNeeds = needs
             await MainActor.run {
                 self.spyBusy = false
+                self.spyTask = nil
                 self.spyNeedsPassword = finalNeeds
                 self.spyReport = final
                 self.spyReportFor = name
                 self.spyMessage = final == nil ? finalMessage : ""
+                if final == nil && !finalNeeds {
+                    self.spyMessage = ""
+                    self.stuck(.spy, finalMessage.isEmpty ? "\(name) didn't answer." : finalMessage, cause: device.isAndroid ? .adb : .backup) { self.runSpywareCheck(password: password) }
+                }
             }
         }
     }
+
+    func stopSpywareCheck() { spyTask?.cancel(); spyMessage = "Stopping…" }
 
     func saveSpyReport(to url: URL) {
         guard let r = spyReport else { return }
@@ -87,14 +104,14 @@ extension DeviceManager {
     /// Saves a web page as a PDF (or as the page itself when the name ends in .html).
     func savePage(_ html: String, as url: URL, report: @escaping (String) -> Void) {
         if url.pathExtension.lowercased() == "html" {
-            report((try? html.write(to: url, atomically: true, encoding: .utf8)) != nil ? "Saved “\(url.lastPathComponent)”." : "It could not be saved there.")
+            report((try? html.write(to: url, atomically: true, encoding: .utf8)) != nil ? "Saved “\(url.lastPathComponent)”." : "It could not be saved there. Choose another folder and try again.")
             return
         }
         let page = FileManager.default.temporaryDirectory.appendingPathComponent("PortHop-page-\(UUID().uuidString).html")
         guard (try? html.write(to: page, atomically: true, encoding: .utf8)) != nil else { report("It could not be saved."); return }
         PagePrinter.pdf(from: page, to: url) { ok in
             try? FileManager.default.removeItem(at: page)
-            report(ok ? "Saved “\(url.lastPathComponent)”." : "The PDF could not be made.")
+            report(ok ? "Saved “\(url.lastPathComponent)”." : "The PDF could not be made. Try again, or choose another folder.")
             if ok { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         }
     }
@@ -112,6 +129,7 @@ extension DeviceManager {
     func loadApps() {
         guard let device, let tools, !appsBusy else { return }
         appsBusy = true
+        clearSetback(.apps, loading: true)
         appsMessage = ""
         Task.detached {
             let list = AppManager.list(device: device, tools: tools)
@@ -119,8 +137,7 @@ extension DeviceManager {
                 self.appsBusy = false
                 self.appsLoaded = true
                 self.installedApps = list ?? []
-                self.appsMessageIsError = list == nil
-                self.appsMessage = list == nil ? "The app list could not be read. Unlock the phone and try again." : ""
+                if list == nil { self.stuck(.apps, "The app list could not be read.", cause: device.isAndroid ? .adb : .locked, loading: true) { self.loadApps() } }
             }
         }
     }
@@ -128,6 +145,7 @@ extension DeviceManager {
     func installApp(_ file: URL) {
         guard let device, let tools, !appsBusy else { return }
         appsBusy = true
+        clearSetback(.apps)
         appsMessageIsError = false
         appsMessage = "Installing \(file.lastPathComponent)…"
         Task.detached {
@@ -138,8 +156,8 @@ extension DeviceManager {
             await MainActor.run {
                 self.appsBusy = false
                 if let list { self.installedApps = list }
-                self.appsMessageIsError = problem != nil
-                self.appsMessage = problem ?? "Installed \(file.deletingPathExtension().lastPathComponent)."
+                if let problem { self.appsMessage = ""; self.stuck(.apps, problem) { self.installApp(file) }; return }
+                self.appsMessage = "Installed \(file.deletingPathExtension().lastPathComponent)."
             }
         }
     }
@@ -147,6 +165,7 @@ extension DeviceManager {
     func removeApp(_ app: InstalledApp) {
         guard let device, let tools, !appsBusy else { return }
         appsBusy = true
+        clearSetback(.apps)
         appsMessageIsError = false
         appsMessage = "Removing \(app.name)…"
         Task.detached {
@@ -154,8 +173,8 @@ extension DeviceManager {
             await MainActor.run {
                 self.appsBusy = false
                 if problem == nil { self.installedApps.removeAll { $0.id == app.id } }
-                self.appsMessageIsError = problem != nil
-                self.appsMessage = problem ?? "Removed \(app.name) and its data."
+                if let problem { self.appsMessage = ""; self.stuck(.apps, problem) { self.removeApp(app) }; return }
+                self.appsMessage = "Removed \(app.name) and its data."
             }
         }
     }
@@ -165,6 +184,7 @@ extension DeviceManager {
     func loadMusic() {
         guard let device, let tools, !device.isAndroid, !musicBusy else { return }
         musicBusy = true
+        clearSetback(.music, loading: true)
         musicMessage = "Reading the music library…"
         Task.detached {
             let (list, problem) = MusicLibrary.load(device: device, tools: tools)
@@ -172,7 +192,8 @@ extension DeviceManager {
                 self.musicBusy = false
                 self.musicLoaded = true
                 self.songs = list
-                self.musicMessage = problem ?? ""
+                self.musicMessage = ""
+                if let problem { self.stuck(.music, problem, loading: true) { self.loadMusic() } }
             }
         }
     }
@@ -185,6 +206,7 @@ extension DeviceManager {
         let job = ExportJob()
         musicJob = job
         musicBusy = true
+        clearSetback(.music)
         let peerName = phone.map { deviceNames[$0.udid] ?? "the Android phone" } ?? ""
         Task.detached {
             let report: (Int, Int, String) -> Void = { n, total, title in
@@ -201,7 +223,13 @@ extension DeviceManager {
                 if o.skipped > 0 { parts.append("\(Fmt.count(o.skipped)) already there") }
                 if !o.failed.isEmpty { parts.append("\(Fmt.count(o.failed.count)) couldn't be copied (protected by Apple Music, or only in the cloud)") }
                 self.musicMessage = (o.cancelled ? "Stopped. " : "") + parts.joined(separator: ", ") + (phone == nil ? "." : " to \(peerName).")
+                if o.cancelled { self.carryOn[.music] = { self.copyMusic(chosen, to: folder, toAndroid: phone) } }   // what arrived is skipped
                 if let folder, o.copied > 0 { NSWorkspace.shared.open(folder) }
+                // Protected and cloud songs can never be copied; anything else that failed is worth another go.
+                let missed = Set(o.failed), again = o.cancelled ? [] : chosen.filter { $0.canCopy && missed.contains($0.title) }
+                if !again.isEmpty {
+                    self.stuck(.music, "\(Fmt.count(again.count)) song\(again.count == 1 ? "" : "s") didn't come across.") { self.copyMusic(again, to: folder, toAndroid: phone) }
+                }
             }
         }
     }
@@ -211,11 +239,17 @@ extension DeviceManager {
     func makeRingtone(from source: URL, start: Double, length: Double, to dest: URL, sendTo phone: Device?) {
         guard let tools else { return }
         musicBusy = true
+        clearSetback(.music)
         musicMessage = "Making the ringtone…"
         Task {
             let problem = await RingtoneMaker.make(from: source, start: start, length: length, to: dest)
-            var note = problem ?? "Ringtone saved as “\(dest.lastPathComponent)”."
-            if problem == nil, let phone {
+            if let problem {
+                musicBusy = false; musicMessage = ""
+                stuck(.music, problem, cause: .saving, needsDevice: false) { self.makeRingtone(from: source, start: start, length: length, to: dest, sendTo: phone) }
+                return
+            }
+            var note = "Ringtone saved as “\(dest.lastPathComponent)”."
+            if let phone {
                 let sent: Bool = await Task.detached {
                     var existing = Set(Android.list(Android.storageRoot + "/Ringtones", device: phone, tools: tools).map(\.name))
                     guard Android.mkdirs(Android.storageRoot + "/Ringtones", device: phone, tools: tools),
@@ -224,8 +258,8 @@ extension DeviceManager {
                     return true
                 }.value
                 note += sent ? " It's on the Android phone too: pick it in Settings › Sound › Ringtone." : " It couldn't be sent to the Android phone."
-            } else if problem == nil {
-                note += " To put it on the iPhone, drag it onto the iPhone in Finder's sidebar (General tab), then pick it in Settings › Sounds & Haptics."
+            } else {
+                note += " To put it on the \(deviceKind), drag it onto the \(deviceKind) in Finder's sidebar (General tab), then pick it in Settings › Sounds & Haptics."
                 NSWorkspace.shared.activateFileViewerSelecting([dest])
             }
             musicBusy = false
@@ -273,6 +307,10 @@ extension DeviceManager {
             result.sentCount = sent.sent
             result.sentAlready = sent.already
             result.sendFailures = sent.failed
+            result.options = opts
+            result.assets = assets
+            result.deviceID = device.udid
+            result.androidTarget = phone
             let final = result
             await MainActor.run {
                 self.isExporting = false
@@ -286,38 +324,32 @@ extension DeviceManager {
 
     // MARK: Removing copied items from the phone
 
-    /// After a copy with "Remove from the iPhone after copying": removes the confirmed items through the camera interface.
-    func removeCopiedFromIPhone(_ s: ExportSummary, options: ExportOptions, done: @escaping (String) -> Void) {
-        guard let device, !device.isAndroid, !cleanupBusy else { return }
-        let assets = Cleanup.confirmed(s, options: options)
-        guard !assets.isEmpty else { done("Nothing was removed: no copy could be confirmed."); return }
-        cleanupBusy = true
-        let deleter = IPhoneCameraDeleter(udid: device.udid, name: deviceName)
-        deleter.run(choose: { files in Cleanup.deletable(assets, files: files, liveVideos: options.includeLiveVideo) }) { result in
-            self.cleanupBusy = false
-            switch result {
-            case .success(let r):
-                let missed = assets.count - r.removed
-                done(r.removed == 0 ? "Nothing was removed. The iPhone didn't offer these items (Hidden album and iCloud-only items can't be removed this way)."
-                     : "Removed \(Fmt.count(r.removed)) item\(r.removed == 1 ? "" : "s") from the iPhone." + (missed > 0 ? " \(Fmt.count(missed)) stayed (Hidden album, iCloud-only, or not offered by the iPhone)." : ""))
-                self.connect(silent: true)
-            case .failure(let e): done(e.message)
-            }
-        }
-    }
-
     /// Removes from the Android phone the files of the folders just copied whose copies are confirmed (same size).
-    func removeCopiedFromAndroid(done: @escaping (String) -> Void) {
+    func removeCopiedFromAndroid() {
         guard let device, let tools, device.isAndroid, !cleanupBusy, !androidCopied.isEmpty else { return }
         cleanupBusy = true
+        clearSetback(.files)
         let pairs = androidCopied
         Task.detached {
+            let there = pairs.contains { !Android.filesBelow($0.remote, device: device, tools: tools).isEmpty }
             let confirmed = Cleanup.androidConfirmed(pairs, device: device, tools: tools)
             let gone = Android.delete(confirmed.map(\.path), device: device, tools: tools)
             await MainActor.run {
                 self.cleanupBusy = false
-                self.androidCopied = []
-                done(gone.isEmpty ? "Nothing was removed: no copy could be confirmed." : "Removed \(Fmt.count(gone.count)) file\(gone.count == 1 ? "" : "s") from the phone (only ones whose copy matched).")
+                let left = confirmed.count - gone.count
+                if !there {
+                    self.stuck(.files, "The phone didn't answer, so nothing was removed.", cause: .adb) { self.androidCopied = pairs; self.removeCopiedFromAndroid() }
+                } else if confirmed.isEmpty {
+                    self.androidCopied = []
+                    self.afcMessage = "Nothing was removed: no copy on this Mac matches the phone's files. Copy the folder again, then remove."
+                    self.afcMessageIsError = true
+                } else if left > 0 {
+                    self.stuck(.files, "Removed \(Fmt.count(gone.count)) of \(Fmt.count(confirmed.count)) files. The phone kept the rest.") { self.androidCopied = pairs; self.removeCopiedFromAndroid() }
+                } else {
+                    self.androidCopied = []
+                    self.afcMessage = "Removed \(Fmt.count(gone.count)) file\(gone.count == 1 ? "" : "s") from the phone (only ones whose copy matched)."
+                    self.afcMessageIsError = false
+                }
                 self.connect(silent: true)
             }
         }
@@ -390,7 +422,7 @@ extension DeviceManager {
         Task {
             let problem = await Updates.install(r) { self.updateStatus = $0 }
             updateStatus = ""
-            if let problem { inform("The update wasn't installed", problem + " Nothing was changed.") }
+            if let problem, askAgain("The update wasn't installed", problem + " Nothing was changed.") { installUpdate() }
         }
     }
 }

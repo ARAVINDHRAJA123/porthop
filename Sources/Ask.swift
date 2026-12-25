@@ -73,6 +73,7 @@ enum AskParser {
         // Things that are places in the app rather than photos.
         let routes: [(String, [String])] = [
             ("nav_vault", ["vault", "time machine"]), ("nav_tuneup", ["tune up", "tune-up", "tuneup", "debloat", "bloatware", "speed up", "slow phone"]),
+            ("nav_wipe", ["wipe", "factory reset", "sell my", "selling", "trade in", "trade-in", "erase my"]),
             ("nav_check", ["spyware", "pegasus", "stalkerware", "malware", "hacked", "being tracked"]),
             ("nav_screen", ["mirror", "screen recording", "record the screen", "record my screen", "phone screen", "iphone screen", "see the screen", "show the screen"]),
             ("nav_music", ["music", "song", "ringtone"]), ("nav_apps", ["install", "remove app", "delete app", "installed apps", "my apps"]),
@@ -172,6 +173,7 @@ enum AskParser {
         case "nav_music": return "Music & Ringtones"
         case "nav_apps": return "Apps"
         case "nav_vault": return "Vault"
+        case "nav_wipe": return "Safe to Wipe"
         case "nav_tuneup": return "Tune-up"
         default: return BackupKind(rawValue: String(r.dropFirst(3)))?.title ?? r
         }

@@ -32,13 +32,14 @@ struct GlowProgressBar: View {
                     .overlay(alignment: .leading) {
                         LinearGradient(colors: [.clear, .white.opacity(0.45), .clear], startPoint: .leading, endPoint: .trailing)
                             .frame(width: 70).offset(x: sweep ? w : -70)
+                            .animation(.linear(duration: 1.4).repeatForever(autoreverses: false), value: sweep)
                     }
                     .clipShape(Capsule())
                     .animation(.easeOut(duration: 0.35), value: fraction)
             }
         }
         .frame(height: 6)
-        .onAppear { withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { sweep = true } }
+        .onAppear { sweep = true }
     }
 }
 

@@ -26,9 +26,84 @@ check("hidden items appear only in Hidden", ExportSummary(destination: URL(fileU
       extra: !(cat.smart.dropFirst() + cat.user).contains { $0.id != "smart_trashed" && $0.assets.contains { hiddenIDs.contains($0.id) } })
 check("first export", run("out1"), copied: 38, skipped: 0, failed: 1)
 check("run again", run("out1"), copied: 0, skipped: 38, failed: 1)
+// Live Photo videos left out the first time are fetched when they are asked for later, without copying the photos again.
+do {
+    var o = ExportOptions(); o.saveReport = false
+    let first = run("late-live", o)
+    o.includeLiveVideo = true
+    let before = Already.count(hidden, o, in: URL(fileURLWithPath: T + "/late-live"))
+    let second = run("late-live", o), third = run("late-live", o)
+    let lives = second.report.filter { $0.asset.isLivePhoto && $0.status == .skipped }
+    let sizes = lives.map { AFC.fileSize(second.destination.appendingPathComponent($0.liveSavedAs)) }
+    // An older copy whose record doesn't name the video: found by its name and the phone's size, not fetched again.
+    let record = second.destination.appendingPathComponent(Exporter.manifestName)
+    let photosOnly = Exporter.readManifest(record).filter { !$0.key.hasSuffix(".MOV") || $0.value.sourceSize > 0 }
+    try? JSONEncoder().encode(photosOnly).write(to: record)
+    let fourth = run("late-live", o)
+    check("Live Photo videos asked for later come without the photos", second, copied: 0, skipped: 38, failed: 1,
+          extra: first.liveVideos == 0 && second.liveVideos == 5 && second.liveMissed == 0 && lives.count == 5 && sizes.allSatisfy { $0 == 50000 } && third.liveVideos == 0
+            && third.report.filter { !$0.liveSavedAs.isEmpty }.count == 5 && fourth.liveVideos == 0 && fourth.report.filter { !$0.liveSavedAs.isEmpty }.count == 5
+            && before.new == 0 && before.there == 38 && before.cloud == 1)
+}
+// What a copy will do, told before it starts, matches what it does; and a copy can be taken back.
+do {
+    var o = ExportOptions(); o.saveReport = false; o.includeLiveVideo = true
+    let part = Exporter.run(assets: Array(hidden.prefix(10)), destination: URL(fileURLWithPath: T + "/partly"), options: o, device: dev, tools: tools, job: ExportJob()) { _ in }
+    let dest = part.destination, c = Already.count(hidden, o, in: dest)
+    var o2 = o; o2.skipExisting = false
+    var o3 = o; o3.subfolder = .yearMonth
+    let all = Already.count(hidden, o2, in: dest), elsewhere = Already.count(hidden, o3, in: dest), found = Already.copied(hidden, in: [URL(fileURLWithPath: T + "/nowhere"), dest])
+    let rest = run("partly", o)
+    check("new items are counted before copying", rest, copied: c.new, skipped: c.there, failed: c.cloud,
+          extra: c.there == part.copied && c.newBytes > 0 && c.room > c.newBytes && all.there == 0 && all.new == 38 && elsewhere.new == 38 && found == Set(part.report.filter { $0.status == .copied }.map(\.asset.id)))
+    var trashed: [String] = []
+    let kept = rest.report.first { $0.status == .copied }!.asset.id
+    let undone = Already.undo(rest, keep: [kept]) { u in trashed.append(u.lastPathComponent); return (try? FileManager.default.removeItem(at: u)) != nil }
+    let after = Already.count(hidden, o, in: dest)
+    check("taking a copy back leaves what was there before, and what is no longer on the phone", ExportSummary(destination: URL(fileURLWithPath: "/")), copied: 0, skipped: 0, failed: 0,
+          extra: undone.gone == rest.copied - 1 && undone.kept == 1 && after.there == part.copied + 1 && trashed.filter { $0.hasSuffix(".MOV") }.count >= rest.liveVideos
+            && Already.undo(rest, keep: [kept]) { _ in false } == (0, 1))
+}
+// The drive fills up, or is unplugged, part-way: the copy says so, blames nothing else, and carries on later.
+do {
+    func disk(_ name: String, _ size: String) -> String? {
+        let image = T + "/\(name).dmg", mount = T + "/\(name)"
+        guard Shell.run("/usr/bin/hdiutil", ["create", "-size", size, "-fs", "HFS+", "-volname", name, image], timeout: 60)?.ok == true else { return nil }
+        return Shell.run("/usr/bin/hdiutil", ["attach", image, "-nobrowse", "-mountpoint", mount], timeout: 60)?.ok == true ? mount : nil
+    }
+    var o = ExportOptions(); o.saveReport = false
+    if let small = disk("small", "12m"), let gone = disk("gone", "40m") {
+        let need = hidden.reduce(Int64(0)) { $0 + ($1.isCloudOnly ? 0 : max(0, $1.fileSize)) }
+        let free = Exporter.freeSpace(at: URL(fileURLWithPath: small)) ?? 0
+        let filler = URL(fileURLWithPath: small + "/filler")
+        try? Data(count: Int(max(0, free - need / 2))).write(to: filler)
+        let full = run("small/copies", o)
+        let blamed = full.report.filter { $0.status == .notCopied }.allSatisfy { $0.note == Exporter.fullText }
+        try? FileManager.default.removeItem(at: filler)
+        let on = run("small/copies", o)
+        check("a full drive stops the copy and says so", full, copied: 38 - on.copied, skipped: 0, failed: 0,
+              extra: full.folderFull && !full.folderLost && !full.disconnected && !full.stalled && full.notAttempted > 0 && blamed && !full.isClean && on.failures.count == 1 && on.copied > 0 && on.skipped == full.copied)
+        setenv("FAKE_DELAY", "0.6", 1)   // slow enough that the drive is gone long before the end
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.8) { _ = Shell.run("/usr/bin/hdiutil", ["detach", "-force", gone], timeout: 60) }
+        let lost = run("gone/copies", o)
+        unsetenv("FAKE_DELAY")
+        _ = Shell.run("/usr/bin/hdiutil", ["attach", T + "/gone.dmg", "-nobrowse", "-mountpoint", gone], timeout: 60)
+        let back = run("gone/copies", o)
+        check("an unplugged drive stops the copy and says so", lost, copied: 0, skipped: 0, failed: 0,
+              extra: lost.folderLost && !lost.disconnected && lost.notAttempted == 39 && back.copied == 38 && back.skipped == 0)
+        for d in [small, gone] { _ = Shell.run("/usr/bin/hdiutil", ["detach", "-force", d], timeout: 60) }
+    } else { check("test drives could be made", ExportSummary(destination: URL(fileURLWithPath: "/")), copied: 0, skipped: 0, failed: 0, extra: false) }
+}
 // Edited versions: IMG_0002 comes out as its rendered edit; IMG_0003 (render missing) and the rest stay originals.
 do {
     var o = ExportOptions(); o.editedVersions = true
+    // Newer iOS versions keep edits as a state instead of a yes or no.
+    let newer = T + "/newer.sqlite"
+    try? FileManager.default.copyItem(atPath: ProcessInfo.processInfo.environment["FAKE_PHONE"]! + "/PhotoData/Photos.sqlite", toPath: newer)
+    _ = Shell.run("/usr/bin/sqlite3", [newer, "ALTER TABLE ZASSET RENAME COLUMN ZHASADJUSTMENTS TO ZADJUSTMENTSSTATE; UPDATE ZASSET SET ZADJUSTMENTSSTATE=2 WHERE ZFILENAME='IMG_0002.JPG'; UPDATE ZASSET SET ZADJUSTMENTSSTATE=3 WHERE ZFILENAME='IMG_0003.JPG';"])
+    var stateOK = false
+    if case .success(let c) = CatalogReader.load(path: newer) { stateOK = Set(c.smart.flatMap(\.assets).filter(\.isEdited).map(\.filename)) == ["IMG_0002.JPG", "IMG_0003.JPG"] }
+    check("edited photos on newer iOS versions", ExportSummary(destination: URL(fileURLWithPath: "/")), copied: 0, skipped: 0, failed: 0, extra: stateOK)
     let flagsOK = hidden.filter(\.isEdited).map(\.filename).sorted() == ["IMG_0002.JPG", "IMG_0003.JPG"]
         && hidden.filter(\.isCloudOnly).map(\.filename) == ["IMG_9000.HEIC"]
     let s = run("edited", o)
@@ -419,6 +494,97 @@ do {
     let versionFails = versionCases.filter { Updates.isNewer($0["candidate"] as! String, than: $0["current"] as! String) != ($0["newer"] as! Bool) }
     for f in versionFails { print("  ", f) }
     check("shared update-version cases (\(versionCases.count))", blank, copied: 0, skipped: 0, failed: 0, extra: !versionCases.isEmpty && versionFails.isEmpty)
+
+    // What a failure is called and what to do about it.
+    let troubles = (try? JSONSerialization.jsonObject(with: Data(contentsOf: golden.appendingPathComponent("trouble.json")))) as? [String: Any] ?? [:]
+    let troubleCases = troubles["causes"] as? [[String]] ?? [], troubleWords = troubles["words"] as? [String: [String: Any]] ?? [:]
+    var troubleFails: [String] = []
+    for c in troubleCases {
+        let got = Trouble.cause(of: c[0], android: c[1] == "android").rawValue
+        if got != c[2] { troubleFails.append("\"\(c[0])\": got \(got), expected \(c[2])") }
+    }
+    for cause in Trouble.Cause.allCases {
+        let w = Trouble.words(cause), want = troubleWords[cause.rawValue]
+        if w.title != want?["title"] as? String || w.steps != (want?["steps"] ?? want?["mac"]) as? [String] { troubleFails.append("words for \(cause.rawValue)") }
+        let shown = Trouble(cause, why: "x", phone: "iPad")
+        if (shown.title + shown.steps.joined()).contains("{") || (shown.steps.isEmpty == shown.canRetry) { troubleFails.append("steps for \(cause.rawValue)") }
+    }
+    for f in troubleFails { print("  ", f) }
+    check("shared failure causes and steps (\(troubleCases.count) messages, \(troubleWords.count) causes)", blank, copied: 0, skipped: 0, failed: 0,
+          extra: !troubleCases.isEmpty && troubleFails.isEmpty)
+
+    // What is in a folder already and what is new.
+    let already = (try? JSONSerialization.jsonObject(with: Data(contentsOf: golden.appendingPathComponent("already.json")))) as? [String: Any] ?? [:]
+    var alreadyFails: [String] = []
+    let place = FileManager.default.temporaryDirectory.appendingPathComponent("porthop-already-\(UUID().uuidString)")
+    for (name, size) in already["files"] as? [String: Int] ?? [:] {
+        let f = place.appendingPathComponent(name)
+        try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data(count: size).write(to: f)
+    }
+    var written: [String: ExportManifestEntry] = [:]
+    for r in already["record"] as? [[Any]] ?? [] {
+        written[r[0] as! String] = ExportManifestEntry(preferredPath: r[1] as! String, exportedPath: r[2] as! String, sourceRemotePath: r[0] as! String,
+                                                       sourceSize: (r[3] as! NSNumber).int64Value, exportedSize: (r[4] as! NSNumber).int64Value)
+    }
+    try? JSONEncoder().encode(written).write(to: place.appendingPathComponent(Exporter.manifestName))
+    let onPhone = (already["assets"] as? [[String: Any]] ?? []).map { a in
+        let name = a["name"] as! String
+        var p = PhotoAsset(id: (a["id"] as! NSNumber).int64Value, uuid: "", directory: "DCIM/100APPLE", filename: name, originalFilename: name, fileSize: (a["size"] as! NSNumber).int64Value,
+                           width: 1, height: 1, duration: 0, isHidden: false, isFavorite: false, isTrashed: false, isVideo: a["video"] as? Bool ?? false, isScreenshot: false, isSelfie: false,
+                           isLivePhoto: a["live"] as? Bool ?? false, dateCreated: Calendar.current.date(from: DateComponents(year: 2024, month: 11, day: 15, hour: 12)), dateText: "", searchKey: "")
+        p.isEdited = a["edited"] as? Bool ?? false; p.isCloudOnly = a["cloud"] as? Bool ?? false
+        return p
+    }
+    let alreadyCases = already["cases"] as? [[String: Any]] ?? []
+    for c in alreadyCases {
+        let o = c["options"] as! [String: Any], only = Set((c["only"] as! [NSNumber]).map(\.int64Value)), n = { (k: String) in (c[k] as! NSNumber).int64Value }
+        var options = ExportOptions()
+        options.subfolder = o["subfolder"] as? String == "yearMonth" ? .yearMonth : .flat
+        options.skipExisting = o["skipExisting"] as? Bool ?? true
+        options.includeLiveVideo = o["includeLiveVideo"] as? Bool ?? false
+        options.editedVersions = o["editedVersions"] as? Bool ?? false
+        options.convertHEIC = o["convertHEIC"] as? Bool ?? false
+        let got = Already.count(onPhone.filter { only.contains($0.id) }, options, in: place)
+        let want = Already.Count(there: Int(n("there")), new: Int(n("new")), newBytes: n("newBytes"), cloud: Int(n("cloud")), room: n("room"))
+        if got != want { alreadyFails.append("\(c["name"]!): got \(got)") }
+    }
+    let marked = Already.copied(onPhone, in: [place]).sorted()
+    if marked != (already["copied"] as? [NSNumber] ?? []).map(\.int64Value) { alreadyFails.append("copied: got \(marked)") }
+    try? FileManager.default.removeItem(at: place)
+    for f in alreadyFails { print("  ", f) }
+    check("shared cases of what is copied already (\(alreadyCases.count))", blank, copied: 0, skipped: 0, failed: 0, extra: !alreadyCases.isEmpty && alreadyFails.isEmpty)
+
+    // The file browser's orders.
+    let sorts = (try? JSONSerialization.jsonObject(with: Data(contentsOf: golden.appendingPathComponent("filesort.json")))) as? [String: Any] ?? [:]
+    var sortFails: [String] = []
+    for p in sorts["stamps"] as? [[Any]] ?? [] {
+        let got = AFCFileEntry.stamp(p[0] as! String)
+        if got != (p[1] as! NSNumber).int64Value { sortFails.append("date \"\(p[0])\": got \(got)") }
+    }
+    let listing = (sorts["listing"] as? [[String: Any]] ?? []).map { e in
+        AFCFileEntry(name: e["name"] as! String, path: e["name"] as! String, isDirectory: e["dir"] as? Bool ?? false, size: (e["size"] as! NSNumber).int64Value,
+                     modifiedDate: "", stamp: AFCFileEntry.stamp(e["modified"] as! String))
+    }
+    let orders = sorts["expect"] as? [String: [String]] ?? [:], fields: [String: FileSort] = ["name": .name, "size": .size, "date": .date, "kind": .kind]
+    for (how, want) in orders {
+        let p = how.split(separator: " ").map(String.init), got = FileSort.sorted(listing, by: fields[p[0]]!, ascending: p[1] == "up").map(\.name)
+        if got != want { sortFails.append("\(how): got \(got)") }
+    }
+    for f in sortFails { print("  ", f) }
+    let phoneFile = AFC.list("/DCIM/100APPLE", device: dev, tools: tools).first, droidFile = cam.first
+    check("shared file sort cases (\(orders.count))", blank, copied: 0, skipped: 0, failed: 0,
+          extra: !orders.isEmpty && sortFails.isEmpty && phoneFile?.stamp == 20_261_110_183_448 && (droidFile?.stamp ?? 0) > 20_200_000_000_000)
+
+    // Video length: longest or shortest first, with the photos after the videos both ways.
+    func clip(_ id: Int64, _ seconds: Double, video: Bool = true) -> PhotoAsset {
+        PhotoAsset(id: id, uuid: "", directory: "", filename: "", originalFilename: "", fileSize: 1, width: 1, height: 1, duration: seconds, isHidden: false, isFavorite: false,
+                   isTrashed: false, isVideo: video, isScreenshot: false, isSelfie: false, isLivePhoto: false, dateCreated: nil, dateText: "", searchKey: "")
+    }
+    let clips = [clip(1, 3, video: false), clip(2, 42.5), clip(3, 0, video: false), clip(4, 3700), clip(5, 7)]
+    check("sort by video length, photos last both ways", blank, copied: 0, skipped: 0, failed: 0,
+          extra: SortField.sorted(clips, by: .length, ascending: false).map(\.id) == [4, 2, 5, 1, 3] && SortField.sorted(clips, by: .length, ascending: true).map(\.id) == [5, 2, 4, 1, 3]
+              && clips[3].durationText == "1:01:40" && clips[0].durationText.isEmpty)
 }
 
 // MARK: Phase 7: spyware check, phone screen, music, apps, sending to Android, removing copied items, updates
@@ -559,6 +725,33 @@ do {
     let a5 = asset(5, "DCIM/102APPLE", "IMG_0005.HEIC", 900)
     let pick3 = Cleanup.deletable([a5], files: [Cleanup.CameraFile(folder: "102APPLE", name: "IMG_0005.HEIC", size: 900),
                                                 Cleanup.CameraFile(folder: "102APPLE", name: "IMG_0005.JPG", size: 300)], liveVideos: false).map(\.name)
+    // Newer iOS versions: made-up folders and names, and each photo's own ID.
+    func known(_ n: Int, _ name: String, _ size: Int64, live: Bool = false, hidden: Bool = false, render: Bool = false) -> PhotoAsset {
+        var a = PhotoAsset(id: Int64(n), uuid: "00000000-0000-0000-0000-00000000000\(n)", directory: "DCIM/100APPLE", filename: name, originalFilename: "", fileSize: size, width: 1, height: 1, duration: 0,
+                           isHidden: hidden, isFavorite: false, isTrashed: false, isVideo: false, isScreenshot: false, isSelfie: false, isLivePhoto: live, dateCreated: nil, dateText: "", searchKey: "")
+        a.isEdited = render; a.renderPath = render ? "PhotoData/Mutations/x/FullSizeRender.jpg" : nil
+        return a
+    }
+    func offered(_ n: Int, _ name: String, _ size: Int64) -> Cleanup.CameraFile {
+        Cleanup.CameraFile(folder: "202411_a", name: name, size: size, id: Cleanup.photoID("00000000-0000-0000-0000-00000000000\(n)/L0/001"))
+    }
+    let library = [known(1, "IMG_0001.HEIC", 1000), known(2, "IMG_0002.JPG", 500), known(3, "IMG_0003.HEIC", 800, live: true), known(4, "IMG_0004.JPG", 700),
+                   known(5, "IMG_0005.JPG", 300), known(6, "IMG_0006.JPG", 200, hidden: true), known(7, "IMG_0007.JPG", 100), known(8, "IMG_0008.JPG", 400, render: true)]
+    let camera = [offered(1, "IMG_9001.JPG", 640), offered(2, "IMG_9002.JPG", 500), offered(2, "IMG_9102.DNG", 9000), offered(3, "IMG_9003.HEIC", 800), offered(3, "IMG_9003.MOV", 90),
+                  offered(4, "IMG_9004.JPG", 699), offered(5, "IMG_9005.JPG", 300), offered(8, "IMG_9008.JPG", 400), offered(8, "IMG_9108.JPG", 410), Cleanup.CameraFile(folder: "100APPLE", name: "IMG_0007.JPG", size: 100)]
+    let byID = Cleanup.match(library, files: camera, liveVideos: true), noVideos = Cleanup.match([library[2]], files: camera, liveVideos: false)
+    let idOK = byID.remove.mapValues { $0.map(\.name).sorted() } == [1: ["IMG_9001.JPG"], 3: ["IMG_9003.HEIC", "IMG_9003.MOV"], 5: ["IMG_9005.JPG"], 8: ["IMG_9008.JPG", "IMG_9108.JPG"]]
+        && byID.stay == [.more: 1, .changed: 1, .hidden: 1, .notOffered: 1] && noVideos.remove.isEmpty && noVideos.stay == [.more: 1]
+        && Cleanup.photoID("IMG_0001") == "" && Cleanup.photoID(nil) == ""
+    if !idOK { print("  by ID", byID, noVideos) }
+    let phoneID = "00008130-000A1B2C3D4E001C", old = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c"
+    check("the phone macOS shows as a camera is told from its serial number", blank, copied: 0, skipped: 0, failed: 0,
+          extra: ["00008130-00A1B2C3D4E001C", "00008130000A1B2C3D4E001C", "0000813000A1B2C3D4E001C", phoneID.lowercased()].allSatisfy { Cleanup.samePhone($0, phoneID) }
+            && Cleanup.samePhone(old, old.uppercased()) && !Cleanup.samePhone("00008130-000A1B2C3D4E001D", phoneID) && !Cleanup.samePhone("00008120-000A1B2C3D4E001C", phoneID)
+            && !Cleanup.samePhone(nil, phoneID) && !Cleanup.samePhone("", phoneID) && !Cleanup.samePhone("0", "0"))
+    let raw = Cleanup.match([a2], files: [files[1], Cleanup.CameraFile(folder: "100APPLE", name: "IMG_0002.DNG", size: 9000)], liveVideos: true)
+    check("removing after a copy: matched by photo ID; an uncopied RAW, a changed size and a hidden photo stay", blank, copied: 0, skipped: 0, failed: 0,
+          extra: idOK && raw.remove.isEmpty && raw.stay == [.more: 1])
     let dest = URL(fileURLWithPath: T + "/cleanup")
     try? FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
     try? Data(count: 1000).write(to: dest.appendingPathComponent("a1.HEIC")); try? Data(count: 499).write(to: dest.appendingPathComponent("a2.JPG"))
@@ -569,7 +762,10 @@ do {
     var opts = ExportOptions()
     let c1 = Cleanup.confirmed(s, options: opts).map(\.id)
     opts.includeLiveVideo = true
-    let c2 = Cleanup.confirmed(s, options: opts).map(\.id)
+    let c2 = Cleanup.confirmed(s, options: opts).map(\.id)   // the option is on, but the video never came across: that photo stays
+    try? Data(count: 50).write(to: dest.appendingPathComponent("a3.MOV"))
+    s.report[2].liveSavedAs = "a3.MOV"
+    let c3 = Cleanup.confirmed(s, options: opts).map(\.id)
     try? FileManager.default.createDirectory(atPath: droid + "/DCIM/Trip/sub", withIntermediateDirectories: true)
     try? Data(count: 300).write(to: URL(fileURLWithPath: droid + "/DCIM/Trip/a.jpg")); try? Data(count: 400).write(to: URL(fileURLWithPath: droid + "/DCIM/Trip/sub/b.jpg"))
     let trip = URL(fileURLWithPath: T + "/trip-copy")
@@ -579,7 +775,7 @@ do {
     let gone = Android.delete(sure, device: ad, tools: at)
     check("removing copied items: only confirmed copies, matched to the phone's own files", blank, copied: 0, skipped: 0, failed: 0,
           extra: pick1 == ["100APPLE/IMG_0001.JPG", "100APPLE/IMG_0002.JPG", "101APPLE/IMG_0003.HEIC", "101APPLE/IMG_0003.MOV"]
-            && pick2 == ["101APPLE/IMG_0003.HEIC"] && pick3 == ["IMG_0005.HEIC"] && c1 == [1] && c2 == [1, 3] && pulled && sure == ["/sdcard/DCIM/Trip/a.jpg"] && gone == sure
+            && pick2 == ["101APPLE/IMG_0003.HEIC"] && pick3 == ["IMG_0005.HEIC"] && c1 == [1] && c2 == [1] && c3 == [1, 3] && pulled && sure == ["/sdcard/DCIM/Trip/a.jpg"] && gone == sure
             && !FileManager.default.fileExists(atPath: droid + "/DCIM/Trip/a.jpg") && FileManager.default.fileExists(atPath: droid + "/DCIM/Trip/sub/b.jpg"))
 }
 do {
@@ -778,6 +974,82 @@ do {
     if !bad.isEmpty { print("  licence:", bad) }
     check("Pro licence keys (shared cases) and the email hash", blank, copied: 0, skipped: 0, failed: 0,
           extra: bad.isEmpty && Licence.emailHash(cases["email"] as! String) == cases["emailHash"] as! String && Licence.check("x", publicKey: nil, buildDate: "2026-12-11") != .none)
+}
+
+// Another phone's backup is never taken for this one's.
+do {
+    let mk = { (p: String, d: Double, snap: Bool) in BackupEntry(path: URL(fileURLWithPath: p), deviceName: p, date: Date(timeIntervalSince1970: d), encrypted: false, iosVersion: "", isSnapshot: snap) }
+    let all = [mk("/b/OTHER", 300, false), mk("/b/PH", 100, false), mk("/b/PortHop Snapshots/PH", 200, true)]
+    check("another phone's backup is never taken for this one's", ExportSummary(destination: URL(fileURLWithPath: "/")), copied: 0, skipped: 0, failed: 0,
+          extra: Backup.latest(all, of: "PH")?.path.path == "/b/PH" && Backup.latest(all, of: "NEW") == nil && Backup.latest(all, of: nil)?.path.path == "/b/OTHER")
+}
+// The window always fits the screen it is on, and photos fall under the right month.
+do {
+    let blank = ExportSummary(destination: URL(fileURLWithPath: "/")), laptop = NSRect(x: 0, y: 65, width: 1512, height: 856)
+    let wide = WindowFit.fitted(NSRect(x: 0, y: 65, width: 1920, height: 856), in: laptop)
+    let away = WindowFit.fitted(NSRect(x: 1400, y: -200, width: 1000, height: 700), in: laptop)
+    check("a window from a bigger display fits this one", blank, copied: 0, skipped: 0, failed: 0,
+          extra: wide == laptop && away == NSRect(x: 512, y: 65, width: 1000, height: 700) && WindowFit.fitted(NSRect(x: 100, y: 100, width: 1280, height: 800), in: laptop) == nil)
+    let all = cat.smart.flatMap(\.assets).sorted { ($0.dateCreated ?? .distantPast) > ($1.dateCreated ?? .distantPast) }
+    let months = MonthSection.group(all), cal = Calendar.current
+    let key = { (a: PhotoAsset) in a.dateCreated.map { cal.dateComponents([.year, .month], from: $0) } }
+    check("photos are grouped by month without gaps", blank, copied: 0, skipped: 0, failed: 0,
+          extra: months.first?.range.lowerBound == 0 && months.last?.range.upperBound == all.count
+              && zip(months, months.dropFirst()).allSatisfy { $0.range.upperBound == $1.range.lowerBound && key(all[$0.range.lowerBound]) != key(all[$1.range.lowerBound]) }
+              && months.allSatisfy { m in m.range.allSatisfy { key(all[$0]) == key(all[m.range.lowerBound]) } } && MonthSection.group([]).isEmpty)
+}
+// Wipe Check: the shared cases, then the simulated phones: what it reads, what it must not keep, and that the saved list survives.
+do {
+    let blank = ExportSummary(destination: URL(fileURLWithPath: "/"))
+    func pass(_ name: String, _ ok: Bool) { check(name, blank, copied: 0, skipped: 0, failed: 0, extra: ok) }
+    guard let wipeCat = WipeCheck.catalogue() else { fatalError("wipecheck/apps.json") }
+    let json = { (o: Any) -> String in (try? JSONSerialization.data(withJSONObject: o, options: [.sortedKeys, .fragmentsAllowed])).map { String(decoding: $0, as: UTF8.self) } ?? "?" }
+    let cases = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/golden/wipecheck.json")))) as? [[String: Any]] ?? []
+    var misses: [String] = []
+    let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
+    for c in cases {
+        guard let e = c["expect"] as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: c["check"]!), let k = try? decoder.decode(WipeCheck.Check.self, from: data) else { misses.append("unreadable: \(c["name"] ?? "")"); continue }
+        let list = WipeCheck.sections(k, wipeCat), v = WipeCheck.verdict(k, list)
+        let got: [String: Any] = ["left": v.left, "lose": v.lose, "total": v.total, "title": v.title, "detail": v.detail, "other": WipeCheck.otherMissing(k, wipeCat) as Any? ?? NSNull(),
+            "steps": WipeCheck.lastSteps(k).map { [$0.title, $0.detail] },
+            "sections": list.map { g in ["id": g.id, "blocks": g.blocks.map { b -> [String: Any] in ["how": b.items[0].id == "phone:backup" ? NSNull() : b.how, "link": b.link ?? NSNull(),
+                "items": b.items.map { [$0.id, $0.title, "\($0.state)", $0.lose ? "lose" : "redo", $0.onNew.map { $0 ? "yes" : "no" } ?? "-", $0.note, $0.page ?? ""] }] }] as [String: Any] }]
+        for key in e.keys.sorted() where json(got[key]!) != json(e[key]!) { misses.append("\(c["name"]!), \(key): got \(json(got[key]!))") }
+    }
+    for m in misses { print("  ", m) }
+    pass("shared Wipe Check cases (\(cases.count))", !cases.isEmpty && misses.isEmpty)
+
+    setenv("FAKE_WIPE", "1", 1); setenv("FAKE_FINDMY", "true", 1); setenv("FAKE_PHONE", T + "/phone", 1)
+    func read(_ d: Device, library: Catalog? = nil, vault: URL? = nil) -> WipeCheck.Phone? { if case .success(let p) = WipeCheck.read(d, tools: at, catalogue: wipeCat, library: library, vault: vault) { return p }; return nil }
+    let encoded = { (p: WipeCheck.Phone) in (try? JSONEncoder().encode(p)).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+    guard let old = read(dev) else { fatalError("wipe check: iPhone") }
+    pass("Wipe Check reads an iPhone: apps, photos, Find My", old.kind == "ios" && old.noun == "iPhone" && old.findMy == true && old.apps.contains { $0.id == "com.google.Authenticator" }
+         && old.photos == 50 && old.cloudPhotos == 1 && old.inVault == nil && !encoded(old).contains(dev.udid))
+    unsetenv("FAKE_FINDMY")
+    let again = read(dev, library: cat, vault: vaultRoot)
+    pass("Wipe Check counts the photos the Vault holds; Find My unknown when the phone doesn't say", again?.photos == 50 && (again?.inVault ?? 0) > 0 && again!.inVault! <= 50 && again?.findMy == nil)
+    let droid = Device(udid: "FAKEANDROID01", isNetwork: false, isAndroid: true)
+    guard let fresh = read(droid) else { fatalError("wipe check: Android") }
+    pass("Wipe Check reads an Android phone: apps that came with it, accounts counted, no addresses kept", fresh.kind == "android" && fresh.accounts == 2
+         && fresh.apps.contains { $0.name == "Samsung Notes" } && !fresh.apps.contains { $0.id == "com.android.chrome" } && !encoded(fresh).contains("example.com"))
+    var k = WipeCheck.Check(old: old, new: fresh); k.done["app:whatsapp"] = Date(timeIntervalSince1970: 1_797_000_000)
+    let all = WipeCheck.sections(k, wipeCat).flatMap(\.items), find = { (id: String) in all.first { $0.id == id } }
+    pass("Wipe Check: iPhone to Android list", find("app:whatsapp")?.state == .done && find("app:whatsapp")!.how.contains("Transfer to Android") && find("app:yono-sbi")?.onNew == false
+         && find("app:phonepe")?.onNew == true && find("guess:com.example.coopbank")?.title == "Town Co-op Bank" && WipeCheck.lastSteps(k).contains { $0.title == "Turn off iMessage" })
+    let dir = URL(fileURLWithPath: T + "/wipe"), saved = WipeCheck.save(k, to: dir), kept = WipeCheck.load(from: dir), gone = WipeCheck.save(nil, to: dir)
+    pass("Wipe Check list is kept, and Start Over deletes it", saved && kept?.done == k.done && kept?.old.apps == k.old.apps && kept?.new?.accounts == 2 && gone && WipeCheck.load(from: dir) == nil)
+    let folder = URL(fileURLWithPath: T + "/wipe-backups/" + dev.udid)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    func state(_ s: String) { try? PropertyListSerialization.data(fromPropertyList: ["SnapshotState": s], format: .binary, options: 0).write(to: folder.appendingPathComponent("Status.plist")) }
+    let when = Date(timeIntervalSince1970: 1_797_000_000), entry = [BackupEntry(path: folder, deviceName: "Test iPhone", date: when, encrypted: false, iosVersion: "27.2")]
+    state("uploading"); let half = WipeCheck.backupDate(old.id, entry)
+    state("finished"); let whole = WipeCheck.backupDate(old.id, entry)
+    pass("Wipe Check counts only a finished backup of the same phone", half == nil && whole == when && WipeCheck.backupDate(fresh.id, entry) == nil)
+    k.old.name = "A <b> & C"
+    let page = WipeCheck.html(k, wipeCat)
+    pass("Wipe Check page to print", page.contains("A &lt;b&gt; &amp; C") && page.contains("Town Co-op Bank") && page.contains("Transfer or Reset iPhone") && !page.contains(dev.udid))
+    if case .failure(.message(let m)) = WipeCheck.read(Device(udid: "X", isNetwork: false, isAndroid: true, unauthorized: true), tools: at, catalogue: wipeCat) { pass("Wipe Check asks for the phone to be unlocked", m.contains("Allow")) } else { pass("Wipe Check asks for the phone to be unlocked", false) }
+    unsetenv("FAKE_WIPE")
 }
 
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)

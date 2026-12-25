@@ -50,6 +50,50 @@ for (const c of patCases) {
   }
 }
 check(`shared folder-pattern cases (${patCases.length})`, patCases.length && !pmiss.length, '\n  ' + pmiss.join('\n  '));
+// What is in a folder already and what is new (runs at the end: it reads files side by side).
+async function alreadyCases() {
+  const os = require('node:os'), { count, copied } = require('../core/already'), { MANIFEST } = require('../core/exporter');
+  const g = JSON.parse(fs.readFileSync(path.join(dir, 'already.json'), 'utf8')), dest = fs.mkdtempSync(path.join(os.tmpdir(), 'porthop-already-')), miss = [];
+  for (const [name, size] of Object.entries(g.files)) { fs.mkdirSync(path.dirname(path.join(dest, name)), { recursive: true }); fs.writeFileSync(path.join(dest, name), Buffer.alloc(size)); }
+  fs.writeFileSync(path.join(dest, MANIFEST), JSON.stringify(Object.fromEntries(g.record.map(([remote, preferredPath, exportedPath, sourceSize, exportedSize]) => [remote, { preferredPath, exportedPath, sourceRemotePath: remote, sourceSize, exportedSize }]))));
+  const ts = new Date(2024, 10, 15, 12).getTime() / 1000 - APPLE_EPOCH;
+  const assets = g.assets.map((a) => ({ id: a.id, filename: a.name, originalFilename: a.name, directory: 'DCIM/100APPLE', remotePath: 'DCIM/100APPLE/' + a.name, fileSize: a.size, ts, yearMonth: '2024-11',
+    isHEIC: a.name.endsWith('.HEIC'), isVideo: !!a.video, isLivePhoto: !!a.live, isEdited: !!a.edited, isCloudOnly: !!a.cloud }));
+  for (const c of g.cases) {
+    const got = await count(assets.filter((a) => c.only.includes(a.id)), c.options, dest), want = { there: c.there, new: c.new, newBytes: c.newBytes, cloud: c.cloud, room: c.room };
+    if (JSON.stringify(got) !== JSON.stringify(want)) miss.push(`${c.name}: got ${JSON.stringify(got)}`);
+  }
+  const marked = [...await copied(assets, [dest])].sort();
+  if (marked.join() !== g.copied.join()) miss.push(`copied: got ${marked}`);
+  fs.rmSync(dest, { recursive: true, force: true });
+  check(`shared cases of what is copied already (${g.cases.length})`, g.cases.length && !miss.length, '\n  ' + miss.join('\n  '));
+}
+// What a failure is called and what to do about it.
+const troubles = JSON.parse(fs.readFileSync(path.join(dir, 'trouble.json'), 'utf8')), tmiss = [], tpage = {};
+vm.createContext(tpage);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'renderer', 'trouble.js'), 'utf8') + '\nObject.assign(this, { troubleCause, makeTrouble, words: TROUBLE_WORDS });', tpage);
+for (const [text, on, want] of troubles.causes) { const got = tpage.troubleCause(text, on === 'android'); if (got !== want) tmiss.push(`"${text}": got ${got}, expected ${want}`); }
+for (const [cause, w] of Object.entries(troubles.words)) {
+  const mine = tpage.words[cause], steps = w.steps || w.windows;
+  if (!steps) { if (mine) tmiss.push(`${cause} is only for the Mac`); continue; }
+  if (!mine || mine[0] !== w.title || JSON.stringify(mine[1]) !== JSON.stringify(steps)) { tmiss.push(`words for ${cause}`); continue; }
+  const shown = tpage.makeTrouble(cause, 'x', 'iPad');
+  if ((shown.title + shown.steps.join('')).includes('{') || !!shown.steps.length !== shown.canRetry) tmiss.push(`steps for ${cause}`);
+}
+for (const cause of Object.keys(tpage.words)) if (!troubles.words[cause]) tmiss.push(`${cause} is not in the shared list`);
+check(`shared failure causes and steps (${troubles.causes.length} messages, ${Object.keys(troubles.words).length} causes)`, !tmiss.length, '\n  ' + tmiss.join('\n  '));
+// The file browser's orders.
+const fsort = JSON.parse(fs.readFileSync(path.join(dir, 'filesort.json'), 'utf8')), smiss = [];
+const { fileStamp } = require('../core/ios'), page = {};
+vm.createContext(page);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'renderer', 'file-sort.js'), 'utf8') + '\nthis.sortFiles = sortFiles;', page);
+for (const [text, want] of fsort.stamps) if (fileStamp(text) !== want) smiss.push(`date "${text}": got ${fileStamp(text)}`);
+const listing = fsort.listing.map((e) => ({ name: e.name, isDirectory: !!e.dir, size: e.size, stamp: fileStamp(e.modified) }));
+for (const [how, want] of Object.entries(fsort.expect)) {
+  const [field, way] = how.split(' '), got = page.sortFiles(listing, field, way === 'up').map((e) => e.name);
+  if (got.join('|') !== want.join('|')) smiss.push(`${how}: got ${got.join(', ')}`);
+}
+check(`shared file sort cases (${Object.keys(fsort.expect).length})`, !smiss.length, '\n  ' + smiss.join('\n  '));
 // Remove location: the same small files the Mac checks, scrubbed in a scratch copy.
 const os = require('node:os');
 const { scrub } = require('../core/location');
@@ -71,5 +115,17 @@ const { isNewer } = require('../core/updates');
 const verCases = JSON.parse(fs.readFileSync(path.join(dir, 'versions.json'), 'utf8'));
 const vmiss = verCases.filter((c) => isNewer(c.candidate, c.current) !== c.newer).map((c) => JSON.stringify(c));
 check(`shared update-version cases (${verCases.length})`, verCases.length && !vmiss.length, '\n  ' + vmiss.join('\n  '));
-console.log(failed ? `${failed} FAILED` : 'ALL PASSED');
-process.exit(failed ? 1 : 0);
+
+// Wipe Check: the list, headline and last steps for the same two phones.
+const wipe = require('../core/wipecheck');
+const wipeCat = wipe.catalogue(), wipeCases = JSON.parse(fs.readFileSync(path.join(dir, 'wipecheck.json'), 'utf8')), wmiss = [];
+for (const c of wipeCases) {
+  const list = wipe.sections(c.check, wipeCat), v = wipe.verdict(c.check, list);
+  const got = { left: v.left, lose: v.lose, total: v.total, title: v.title, detail: v.detail, other: wipe.otherMissing(c.check, wipeCat),
+    sections: list.map((g) => ({ id: g.id, blocks: g.blocks.map((b) => ({ how: b.items[0].id === 'phone:backup' ? null : b.how, link: b.link,
+      items: b.items.map((i) => [i.id, i.title, i.state, i.lose ? 'lose' : 'redo', i.onNew == null ? '-' : i.onNew ? 'yes' : 'no', i.note, i.page || '']) })) })),
+    steps: wipe.lastSteps(c.check).map((x) => [x.title, x.detail]) };
+  for (const k of Object.keys(c.expect)) if (JSON.stringify(got[k]) !== JSON.stringify(c.expect[k])) wmiss.push(`${c.name}, ${k}: got ${JSON.stringify(got[k])}`);
+}
+check(`shared Wipe Check cases (${wipeCases.length})`, wipeCases.length && !wmiss.length, '\n  ' + wmiss.join('\n  '));
+alreadyCases().then(() => { console.log(failed ? `${failed} FAILED` : 'ALL PASSED'); process.exit(failed ? 1 : 0); });

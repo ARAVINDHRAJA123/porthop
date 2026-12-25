@@ -8,11 +8,11 @@ extension DeviceManager {
 
     func openBrowser(app: String?) {
         guard let device, let tools else { return }
+        clearSetback(.files, loading: afcApp == app)
         afcApp = app
         afcRoot = device.isAndroid ? Android.storageRoot : "/"
         afcPath = afcRoot
-        afcEntries = []
-        afcGeneration += 1
+        showFiles([])
         afcSelection.removeAll()
         afcMessage = ""
         afcLoading = true
@@ -26,14 +26,14 @@ extension DeviceManager {
                 root = "/Documents"
                 entries = AFC.list(root, app: app, device: device, tools: tools)
             }
-            let finalRoot = root, finalEntries = entries
+            let finalRoot = root, finalEntries = entries, silent = entries.isEmpty && !DeviceManager.answers(device, tools)
             await MainActor.run {
                 guard token == self.browseToken else { return }
                 self.afcRoot = finalRoot
                 self.afcPath = finalRoot
-                self.afcEntries = finalEntries
-                self.afcGeneration += 1
+                self.showFiles(finalEntries)
                 self.afcLoading = false
+                if silent { self.stuck(.files, "The folder could not be read.", cause: device.isAndroid ? .adb : .unplugged, loading: true) { self.openBrowser(app: app) } }
                 self.runPendingUploads()
             }
         }
@@ -42,22 +42,34 @@ extension DeviceManager {
     func browse(_ path: String, keepMessage: Bool = false) {
         guard let device, let tools else { return }
         afcLoading = true
+        clearSetback(.files, loading: true)
         browseToken += 1
         let token = browseToken
         let app = afcApp
         Task.detached {
             let entries = DeviceManager.listDir(path, app: app, device: device, tools: tools)
+            let silent = entries.isEmpty && !DeviceManager.answers(device, tools)
             await MainActor.run {
                 guard token == self.browseToken else { return }
                 self.afcPath = path
-                self.afcEntries = entries
-                self.afcGeneration += 1
+                self.showFiles(entries)
                 self.afcSelection.removeAll()
                 self.afcLoading = false
                 if !keepMessage { self.afcMessage = "" }
+                if silent { self.stuck(.files, "The folder could not be read.", cause: device.isAndroid ? .adb : .unplugged, loading: true) { self.browse(path) } }
                 self.runPendingUploads()
             }
         }
+    }
+
+    /// Whether the device still answers: tells an empty folder from one that couldn't be read.
+    nonisolated static func answers(_ device: Device, _ tools: Tools) -> Bool {
+        device.isAndroid ? Android.shell("echo ok", device: device, tools: tools, timeout: 15)?.contains("ok") == true : AFC.isConnected(device, tools: tools)
+    }
+
+    /// Adds files to the folder they were meant for, even when another one is open now.
+    func browseThenUpload(_ urls: [URL], to dir: String) {
+        if afcPath == dir { upload(urls) } else { pendingUploads = urls; browse(dir) }
     }
 
     var canBrowseUp: Bool { afcPath != afcRoot && afcPath != "/" }
@@ -82,12 +94,15 @@ extension DeviceManager {
         let job = ExportJob()
         transferJob = job
         afcBusy = true
+        clearSetback(.files)
         afcMessageIsError = false
         afcMessage = "Copying \(chosen.count) item\(chosen.count == 1 ? "" : "s") to your Mac…"
         androidCopied = []
         Task.detached {
             var saved: [URL] = []
             var pairs: [Cleanup.AndroidPair] = []
+            var missing: [AFCFileEntry] = []
+            var next = 0
             var reserved = Set<String>()
             for (i, entry) in chosen.enumerated() {
                 if job.isCancelled { break }
@@ -109,9 +124,14 @@ extension DeviceManager {
                 if ok && !job.isCancelled {
                     saved.append(dest)
                     if device.isAndroid && entry.isDirectory { pairs.append(Cleanup.AndroidPair(remote: entry.path, local: dest)) }
-                } else if !entry.isDirectory { try? FileManager.default.removeItem(at: dest) }
+                } else {
+                    if !entry.isDirectory { try? FileManager.default.removeItem(at: dest) }
+                    missing.append(entry)
+                }
+                next = i + 1
             }
-            let done = saved, copiedFolders = pairs
+            let done = saved, copiedFolders = pairs, again = missing, rest = missing + chosen[next...]
+            let room = VolumeInfo.freeSpace(at: folder)
             let cancelled = job.isCancelled
             await MainActor.run {
                 self.afcBusy = false
@@ -122,6 +142,14 @@ extension DeviceManager {
                 self.afcMessage = cancelled ? "Stopped. \(done.count) of \(chosen.count) copied."
                     : (missed == 0 ? "Copied \(done.count) item\(done.count == 1 ? "" : "s") to “\(folder.lastPathComponent)”."
                                    : "Copied \(done.count) of \(chosen.count). \(missed) could not be copied.")
+                if cancelled && !rest.isEmpty { self.carryOn[.files] = { self.download(rest, app: app, to: folder) } }
+                if missed > 0 && !cancelled && !again.isEmpty {
+                    let need = again.reduce(Int64(0)) { max($0, $1.size) }, full = room.map { $0 < need + 1_000_000 } ?? false
+                    self.stuck(.files, self.afcMessage, cause: full ? .space : (FileManager.default.isWritableFile(atPath: folder.path) ? nil : .saving), label: "Copy Those Again") {
+                        self.download(again, app: app, to: folder)
+                    }
+                    self.afcMessage = ""
+                }
                 if !done.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(done) }
             }
         }
@@ -136,6 +164,7 @@ extension DeviceManager {
         let job = ExportJob()
         transferJob = job
         afcBusy = true
+        clearSetback(.files)
         afcMessageIsError = false
         let android = device.isAndroid
         let target = android ? "“\((afcPath as NSString).lastPathComponent)”" : (currentApp?.name ?? "the app")
@@ -144,29 +173,34 @@ extension DeviceManager {
         Task.detached {
             var existing = names
             var added = 0
+            var missing: [URL] = []
+            var next = 0
             for (i, url) in urls.enumerated() {
                 if job.isCancelled { break }
                 await MainActor.run { self.afcMessage = "Adding \(i + 1) of \(urls.count) to \(target): \(url.lastPathComponent)" }
                 let ok = android ? Android.push(url, intoDir: dir, existing: &existing, device: device, tools: tools, onStart: { job.track($0) })
                                  : AFC.put(url, intoDir: dir, existing: &existing, app: app, device: device, tools: tools, onStart: { job.track($0) })
-                if ok { added += 1 }
+                if ok { added += 1 } else { missing.append(url) }
                 job.clear()
+                next = i + 1
             }
             let after = DeviceManager.listDir(dir, app: app, device: device, tools: tools)
-            let total = added
+            let total = added, again = missing, rest = missing + urls[next...]
             let cancelled = job.isCancelled
             await MainActor.run {
                 self.afcBusy = false
                 self.transferJob = nil
-                if self.afcApp == app, self.afcPath == dir {
-                    self.afcEntries = after
-                    self.afcGeneration += 1
-                }
+                if self.afcApp == app, self.afcPath == dir { self.showFiles(after) }
                 let missed = urls.count - total
                 self.afcMessageIsError = missed > 0 && !cancelled
                 self.afcMessage = cancelled ? "Stopped. \(total) of \(urls.count) added."
                     : (missed == 0 ? "Added \(total) item\(total == 1 ? "" : "s") to \(target)." + (android ? "" : " Open the app on the \(kind) to see \(total == 1 ? "it" : "them").")
                                    : "Added \(total) of \(urls.count). \(missed) could not be added.")
+                if cancelled && !rest.isEmpty { self.carryOn[.files] = { if self.afcApp == app { self.browseThenUpload(rest, to: dir) } } }
+                if missed > 0 && !cancelled {
+                    self.stuck(.files, self.afcMessage, label: "Add Those Again") { if self.afcApp == app { self.browseThenUpload(again, to: dir) } }
+                    self.afcMessage = ""
+                }
                 if missed == 0 && !cancelled { NSSound(named: "Glass")?.play() }
             }
         }
@@ -182,9 +216,10 @@ extension DeviceManager {
         Task.detached {
             let ok = device.isAndroid ? Android.mkdir(path, device: device, tools: tools) : AFC.mkdir(path, app: app, device: device, tools: tools)
             await MainActor.run {
-                self.afcMessageIsError = !ok
-                self.afcMessage = ok ? "Created “\(clean)”." : "The folder could not be created."
+                self.afcMessageIsError = false
+                self.afcMessage = ok ? "Created “\(clean)”." : ""
                 self.browse(dir, keepMessage: true)
+                if !ok { self.stuck(.files, "“\(clean)” could not be created.", cause: device.isAndroid ? .adb : .locked) { self.newFolder(named: name) } }
             }
         }
     }

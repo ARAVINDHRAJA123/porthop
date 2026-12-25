@@ -87,14 +87,14 @@ async function details(device, tools) {
 }
 
 /// Copies the photo database off the device into `dir`. Returns its path, or null when the device refused.
-async function fetchCatalog(device, tools, dir) {
+async function fetchCatalog(device, tools, dir, job = null) {
   fs.mkdirSync(dir, { recursive: true });
   let cmds = '';
   for (const f of ['Photos.sqlite', 'Photos.sqlite-wal', 'Photos.sqlite-shm']) {
     const l = quote(path.join(dir, f));
     if (l) cmds += `get "PhotoData/${f}" ${l}\n`;
   }
-  await run(tools.afc, base(device), { stdin: cmds + 'quit\n', timeout: 600 });
+  await run(tools.afc, base(device), { stdin: cmds + 'quit\n', timeout: 600, onStart: (c) => job && job.track(c) });
   const db = path.join(dir, 'Photos.sqlite');
   return fileSize(db) > 0 ? db : null;
 }
@@ -117,9 +117,20 @@ async function list(dirPath, app, device, tools) {
     if (!m) continue;
     const nm = m[7].trim();
     if (!nm || nm === '.' || nm === '..') continue;
-    out.push({ name: nm, path: dirPath === '/' ? `/${nm}` : `${dirPath}/${nm}`, isDirectory: m[1][0] === 'd', size: Number(m[2]) || 0, modified: `${m[3]} ${m[4]} ${m[5]}` });
+    out.push({ name: nm, path: dirPath === '/' ? `/${nm}` : `${dirPath}/${nm}`, isDirectory: m[1][0] === 'd', size: Number(m[2]) || 0, modified: `${m[3]} ${m[4]} ${m[5]}`, stamp: fileStamp(`${m[3]} ${m[4]} ${m[5]} ${m[6]}`) });
   }
   return sortEntries(out);
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/// "10 Nov 2026 18:34:48" (iPhone) or "2026-11-10 18:34" (Android) as one number to sort by, 20261110183448; 0 if it is neither.
+function fileStamp(text) {
+  const p = text.split(/[ :-]+/).filter(Boolean), whole = (t) => (/^\d+$/.test(t || '') ? Number(t) : NaN);
+  const first = (p[0] || '').length === 4;
+  const y = whole(p[first ? 0 : 2]), d = whole(p[first ? 2 : 0]), mo = whole(p[1]) || MONTHS.indexOf((p[1] || '').toLowerCase()) + 1;
+  if (!(y >= 0 && d >= 0 && mo >= 1 && mo <= 12)) return 0;
+  const [h, min, s] = [3, 4, 5].map((i) => whole(p[i]) || 0);
+  return (y * 1e4 + mo * 100 + d) * 1e6 + h * 1e4 + min * 100 + s;
 }
 
 const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -144,6 +155,7 @@ async function put(local, dir, existing, app, device, tools, job) {
     { onStart: (c) => job && job.track(c) });
   const ok = r.ok && !r.output.includes('Error:');
   if (ok) existing.add(nm);
+  else if (!st.isDirectory()) await run(tools.afc, [...base(device), ...container(app), '--', 'rm', remote], { timeout: 20 });   // the part that arrived, so another try doesn't end up as "name (2)"
   return ok;
 }
 
@@ -239,4 +251,4 @@ async function thumbnail(asset, device, tools, cacheDir) {
   return fileSize(full) > 0 ? full : null;
 }
 
-module.exports = { base, quote, findDevices, name, isConnected, details, fetchCatalog, remoteSize, list, put, mkdir, pull, apps, parseAppList, power, thumbnail, sortEntries, freeName, strip };
+module.exports = { base, quote, findDevices, name, isConnected, details, fetchCatalog, remoteSize, list, put, mkdir, pull, apps, parseAppList, power, thumbnail, sortEntries, freeName, fileStamp, strip };

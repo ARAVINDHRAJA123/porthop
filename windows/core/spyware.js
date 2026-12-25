@@ -209,10 +209,13 @@ function unique(list) {
 }
 
 /// Checks a backup opened with BackupReader (never changed).
-async function scanBackup(r, set) {
+/// Thrown between two steps when the person stopped the check.
+const STOPPED = 'stopped';
+const goOn = (job) => { if (job && job.cancelled) throw new Error(STOPPED); };
+async function scanBackup(r, set, job = null) {
   const report = { findings: [], checked: [], missing: [], review: [], warnings: [], indicatorCount: set.count, date: new Date().toISOString() };
   const found = (area, value, hits, when = '') => { for (const i of hits) report.findings.push({ area, found: value, indicator: i, when }); };
-  const area = (name, present) => (present ? report.checked : report.missing).push(name);
+  const area = (name, present) => { goOn(job); (present ? report.checked : report.missing).push(name); };
   const rows = (db, sql) => { try { return db.prepare(sql).all(); } catch { return []; } };
   const contents = async (domain, rel) => { const id = r.fileID(domain, rel); const p = id && await r.plain(id); try { return p ? fs.readFileSync(p) : null; } catch { return null; } };
 
@@ -334,9 +337,9 @@ async function scanBackup(r, set) {
 }
 
 /// Checks an Android phone live over USB: installed apps, running programs, and apps with powerful access.
-async function scanAndroid(device, tools, set) {
+async function scanAndroid(device, tools, set, job = null) {
   const report = { findings: [], checked: [], missing: [], review: [], warnings: [], indicatorCount: set.count, date: new Date().toISOString() };
-  const sh = (c) => android.shell(c, device, tools, 60);
+  const sh = async (c) => { goOn(job); return android.shell(c, device, tools, 60); };
   const packages = (text) => String(text || '').split('\n').map((l) => l.trim()).filter((t) => t.startsWith('package:')).map((t) => t.slice(8).split(' ')[0]);
   const installed = packages(await sh('pm list packages'));
   (installed.length ? report.checked : report.missing).push('Installed apps');
@@ -399,4 +402,4 @@ function html(r, device, source) {
   return b + '</p>';
 }
 
-module.exports = { Indicators, parseSTIX, parsePattern, parseIndex, folder, sources, load, download, addFile, scanBackup, scanAndroid, html, INDEX_URL };
+module.exports = { Indicators, parseSTIX, parsePattern, parseIndex, folder, sources, load, download, addFile, scanBackup, scanAndroid, STOPPED, html, INDEX_URL };

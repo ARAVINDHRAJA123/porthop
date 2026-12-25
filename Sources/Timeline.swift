@@ -47,7 +47,7 @@ struct TimelineStrip: View {
             if buckets.count >= 2 {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack {
-                        Text(summary).font(.caption.weight(.semibold)).foregroundStyle(m.dateRange == nil ? Theme.faint : Theme.accentLight)
+                        Text(summary).font(.caption.weight(.semibold)).foregroundStyle(m.dateRange == nil ? Theme.secondary : Theme.accentLight)
                         Spacer()
                         if m.dateRange != nil {
                             Button("Show all dates") { m.dateRange = nil }.buttonStyle(.plain).font(.caption).foregroundStyle(Theme.accentLight)
@@ -63,10 +63,10 @@ struct TimelineStrip: View {
                                 g.fill(Path(roundedRect: r, cornerRadius: 6), with: .color(Theme.accent.opacity(0.18)))
                             }
                             for (i, b) in buckets.enumerated() where b.total > 0 {
-                                let x = CGFloat(i) * w + max(0.5, w * 0.15), bw = max(1, w * 0.7)
+                                let bw = min(28, max(1, w * 0.7)), x = CGFloat(i) * w + (w - bw) / 2
                                 let hp = (size.height - 4) * CGFloat(b.photos) / peak, hv = (size.height - 4) * CGFloat(b.videos) / peak
                                 let dim = sel.map { !$0.contains(i) } ?? false
-                                g.fill(Path(roundedRect: CGRect(x: x, y: size.height - hp - hv, width: bw, height: hp), cornerRadius: min(2, bw / 2)),
+                                g.fill(Path(roundedRect: CGRect(x: x, y: size.height - hp - hv, width: bw, height: hp), cornerRadius: min(5, bw / 3)),
                                        with: .color(Theme.accent.opacity(dim ? 0.25 : 0.9)))
                                 g.fill(Path(roundedRect: CGRect(x: x, y: size.height - hv, width: bw, height: hv), cornerRadius: min(2, bw / 2)),
                                        with: .color(Theme.color(for: "smart_videos").opacity(dim ? 0.25 : 0.95)))
@@ -84,19 +84,25 @@ struct TimelineStrip: View {
                             })
                         .help("Drag across the months to keep only that stretch of time")
                     }
-                    .frame(height: 46)
-                    HStack {
-                        Text(Self.month.string(from: buckets.first!.start))
-                        Spacer()
-                        Text(Self.month.string(from: buckets.last!.start))
+                    .frame(height: 40).frame(maxWidth: stripWidth)
+                    HStack(spacing: 0) {
+                        if buckets.count <= 14 {   // room for every month's name under its bar
+                            ForEach(buckets) { b in
+                                Text((b.id % 12 == 0 || b.id == buckets.first!.id ? Self.month : Self.short).string(from: b.start)).frame(maxWidth: .infinity)
+                            }
+                        } else {
+                            Text(Self.month.string(from: buckets.first!.start))
+                            Spacer()
+                            Text(Self.month.string(from: buckets.last!.start))
+                        }
                     }
-                    .font(.caption2).foregroundStyle(Theme.faint)
+                    .font(.system(size: 11)).foregroundStyle(Theme.secondary).frame(maxWidth: stripWidth)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 8)
+                .padding(.horizontal, Page.margin).padding(.vertical, 8)
                 .transition(.opacity)
             }
         }
-        .task(id: m.currentAlbum?.id) {
+        .task(id: m.currentAlbum.map { "\($0.id) \($0.assets.count) \($0.totalBytes)" }) {
             let assets = m.currentAlbum?.assets ?? []
             let result = await Task.detached(priority: .userInitiated) { TimelineMath.buckets(assets) }.value
             if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { buckets = result } }
@@ -104,6 +110,11 @@ struct TimelineStrip: View {
     }
 
     private static let month: DateFormatter = { let f = DateFormatter(); f.dateFormat = "MMM yyyy"; return f }()
+
+    /// A handful of months stays compact at the left; long libraries use the whole width.
+    private var stripWidth: CGFloat { buckets.count <= 14 ? CGFloat(buckets.count) * 78 : .infinity }
+
+    private static let short: DateFormatter = { let f = DateFormatter(); f.dateFormat = "MMM"; return f }()
 
     private func index(_ x: CGFloat, _ w: CGFloat) -> Int { max(0, min(buckets.count - 1, Int(x / max(w, 0.0001)))) }
 
@@ -118,6 +129,6 @@ struct TimelineStrip: View {
     private var summary: String {
         if let d = drag { return AskParser.rangeText(buckets[d.0].start...buckets[d.1].end) }
         if let r = m.dateRange { return "\(AskParser.rangeText(r)) · \(Fmt.count(m.visibleAssets.count)) items" }
-        return "Every month · drag across to pick a stretch of time"
+        return "Drag across the months to pick a stretch of time"
     }
 }

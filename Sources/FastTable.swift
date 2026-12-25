@@ -13,6 +13,8 @@ struct FastColumn<Row> {
     var secondary = false
     var digits = false
     var sortable = true
+    /// The direction a first click on the heading gives.
+    var ascFirst = true
     let text: (Row) -> String
     var icon: ((Row) -> (symbol: String, color: NSColor))? = nil
 }
@@ -60,7 +62,7 @@ struct FastTable<Row, ID: Hashable>: NSViewRepresentable {
             col.title = c.title
             col.width = c.width
             col.minWidth = c.minWidth
-            if c.sortable { col.sortDescriptorPrototype = NSSortDescriptor(key: c.id, ascending: true) }
+            if c.sortable { col.sortDescriptorPrototype = NSSortDescriptor(key: c.id, ascending: c.ascFirst) }
             table.addTableColumn(col)
         }
         let coord = context.coordinator
@@ -239,13 +241,13 @@ struct AssetTable: View {
         FastColumn(id: SortField.name.rawValue, title: "Name", width: 200, minWidth: 140,
                    text: { $0.isFavorite ? "\($0.filename)  ♥" : $0.filename },
                    icon: { ($0.isVideo ? "video.fill" : ($0.isLivePhoto ? "livephoto" : "photo.fill"), $0.isVideo ? .systemPurple : .systemBlue) }),
-        FastColumn(id: SortField.kind.rawValue, title: "Kind", width: 110, secondary: true,
-                   text: { $0.durationText.isEmpty ? $0.kindText : "\($0.kindText) · \($0.durationText)" }),
-        FastColumn(id: SortField.size.rawValue, title: "Size", width: 84, digits: true, text: { $0.sizeText }),
-        FastColumn(id: SortField.resolution.rawValue, title: "Dimensions", width: 110, secondary: true, digits: true, text: { $0.dimensionsText }),
-        FastColumn(id: SortField.date.rawValue, title: "Date", width: 185, minWidth: 120, digits: true, text: { $0.dateText }),
-        FastColumn(id: SortField.originalName.rawValue, title: "Original Name", width: 150, secondary: true, text: { $0.originalFilename }),
-        FastColumn(id: SortField.folder.rawValue, title: "iPhone Folder", width: 130, secondary: true, text: { $0.directory })
+        FastColumn(id: SortField.kind.rawValue, title: "Kind", width: 90, secondary: true, text: { $0.kindText }),
+        FastColumn(id: SortField.size.rawValue, title: "Size", width: 76, digits: true, ascFirst: false, text: { $0.sizeText }),
+        FastColumn(id: SortField.length.rawValue, title: "Length", width: 60, digits: true, ascFirst: false, text: { $0.durationText }),
+        FastColumn(id: SortField.resolution.rawValue, title: "Dimensions", width: 100, secondary: true, digits: true, ascFirst: false, text: { $0.dimensionsText }),
+        FastColumn(id: SortField.date.rawValue, title: "Date", width: 168, minWidth: 120, digits: true, ascFirst: false, text: { $0.dateText }),
+        FastColumn(id: SortField.originalName.rawValue, title: "Original Name", width: 120, secondary: true, text: { $0.originalFilename }),
+        FastColumn(id: SortField.folder.rawValue, title: "iPhone Folder", width: 112, secondary: true, text: { $0.directory })
     ]
 
     var body: some View {
@@ -280,6 +282,18 @@ struct FilesView: View {
     @State private var dropTargeted = false
     @State private var askFolderName = false
     @State private var folderName = ""
+    @State private var search = ""
+
+    private var shown: [AFCFileEntry] {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty ? m.afcEntries : m.afcEntries.filter { $0.name.localizedCaseInsensitiveContains(q) }
+    }
+    private var shownGeneration: Int {
+        if search.isEmpty { return m.afcGeneration }
+        var h = Hasher()
+        h.combine(m.afcGeneration); h.combine(search)
+        return h.finalize()
+    }
 
     private var isApp: Bool { m.canAddFiles }
     private var title: String { m.isAndroid ? "Phone Storage" : (m.currentApp?.name ?? "Media Files") }
@@ -296,26 +310,20 @@ struct FilesView: View {
     }
 
     private static let columns: [FastColumn<AFCFileEntry>] = [
-        FastColumn(id: "name", title: "Name", width: 380, minWidth: 200, sortable: false, text: { $0.name },
+        FastColumn(id: FileSort.name.rawValue, title: "Name", width: 340, minWidth: 200, text: { $0.name },
                    icon: { ($0.isDirectory ? "folder.fill" : "doc", $0.isDirectory ? .systemBlue : .secondaryLabelColor) }),
-        FastColumn(id: "size", title: "Size", width: 100, secondary: true, digits: true, sortable: false, text: { $0.sizeText }),
-        FastColumn(id: "date", title: "Modified", width: 190, secondary: true, digits: true, sortable: false, text: { $0.modifiedDate })
+        FastColumn(id: FileSort.kind.rawValue, title: "Kind", width: 120, secondary: true, text: { $0.kindText }),
+        FastColumn(id: FileSort.size.rawValue, title: "Size", width: 100, secondary: true, digits: true, ascFirst: false, text: { $0.sizeText }),
+        FastColumn(id: FileSort.date.rawValue, title: "Modified", width: 150, secondary: true, digits: true, ascFirst: false, text: { $0.modifiedDate })
     ]
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                IconTile(symbol: isApp && !m.isAndroid ? "app.fill" : "folder.fill", color: m.isAndroid ? .green : (isApp ? .mint : .gray), size: 46)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 24, weight: .bold))
-                    Text(m.isAndroid ? "Everything in the device's shared storage: Camera (DCIM), Pictures, Download and more. Drag files in, or copy them out to your Mac."
+            PageHeader(symbol: isApp && !m.isAndroid ? "app.fill" : "folder.fill", color: m.isAndroid ? .green : (isApp ? .mint : Theme.accent), title: title,
+                       subtitle: m.isAndroid ? "Everything in the device's shared storage: Camera (DCIM), Pictures, Download and more. Drag files in, or copy them out to your Mac."
                          : isApp ? "Files you add here appear inside \(title) on your \(m.deviceKind). Drag files in, or copy them out to your Mac."
-                               : "The media area iOS shares over USB. You can copy from here to your Mac, but not add to it. For photos, use the albums on the left.")
-                        .font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+                               : "The media area iOS shares over USB. You can copy from here to your Mac, but not add to it. For photos, use Shores.")
+            .padding(.horizontal, Page.margin).padding(.top, Page.top).padding(.bottom, 8)
 
             HStack(spacing: 6) {
                 Button { m.browseUp() } label: { Image(systemName: "chevron.left") }
@@ -333,18 +341,22 @@ struct FilesView: View {
                 }
                 Spacer()
                 if m.afcLoading { ProgressView().controlSize(.small) }
+                SearchField(prompt: "Search this folder", text: $search, width: 170)
+                SortMenu(field: m.fileSort, ascending: m.fileSortAscending) { m.setFileSort($0, ascending: $1) }
             }
-            .padding(.horizontal, 16).padding(.vertical, 8)
+            .padding(.horizontal, Page.margin).padding(.vertical, 8)
             Divider()
 
             ZStack {
-                FastTable(rows: m.afcEntries, generation: m.afcGeneration, rowID: { $0.path }, columns: Self.columns,
-                          selection: $m.afcSelection,
-                          onOpen: { if $0.isDirectory { m.browse($0.path) } },
+                FastTable(rows: shown, generation: shownGeneration, rowID: { $0.path }, columns: Self.columns,
+                          selection: $m.afcSelection, sortColumn: m.fileSort.rawValue, sortAscending: m.fileSortAscending,
+                          onSort: { key, asc in if let f = FileSort(rawValue: key) { m.setFileSort(f, ascending: asc) } },
+                          onOpen: { if $0.isDirectory { m.browse($0.path) } else { m.openFile($0) } },
                           menu: { rows in
                               var items: [FastMenuItem] = []
-                              if rows.count == 1, let e = rows.first, e.isDirectory {
-                                  items.append(FastMenuItem(title: "Open", symbol: "folder") { m.browse(e.path) })
+                              if rows.count == 1, let e = rows.first {
+                                  items.append(e.isDirectory ? FastMenuItem(title: "Open", symbol: "folder") { m.browse(e.path) }
+                                                             : FastMenuItem(title: "Open a Copy on This Mac", symbol: "eye") { m.openFile(e) })
                               }
                               items.append(FastMenuItem(title: "Copy \(rows.count) to Mac…", symbol: "square.and.arrow.down") {
                                   m.afcSelection = Set(rows.map(\.path))
@@ -352,7 +364,12 @@ struct FilesView: View {
                               })
                               return items
                           })
-                if m.afcEntries.isEmpty && !m.afcLoading {
+                if shown.isEmpty && !m.afcEntries.isEmpty {
+                    EmptyPage(symbol: "magnifyingglass", title: "Nothing matches", text: "No name in this folder has “\(search)” in it. Other folders aren't searched.") {
+                        Button("Clear Search") { search = "" }.buttonStyle(SoftButtonStyle())
+                    }
+                }
+                if m.afcEntries.isEmpty && !m.afcLoading && m.setbacks[.files] == nil {
                     VStack(spacing: 8) {
                         Image(systemName: isApp ? "tray.and.arrow.down" : "folder").font(.system(size: 40)).foregroundStyle(.tertiary)
                         Text("This folder is empty").font(.title3.weight(.semibold))
@@ -387,15 +404,16 @@ struct FilesView: View {
                 return true
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { bar }
-        .navigationTitle(m.deviceName)
-        .navigationSubtitle("")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { m.browse(m.afcPath) } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-                    .disabled(m.afcBusy)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                SetbackCard(m: m, area: .files).background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surface)).padding(.horizontal, 14).padding(.top, 8)
+                bar
             }
         }
+        .navigationTitle(m.deviceName)
+        .navigationSubtitle("")
+        .onChange(of: m.afcPath) { _ in search = "" }
+        .onChange(of: search) { _ in if !m.afcSelection.isEmpty { m.afcSelection.formIntersection(shown.map(\.path)) } }   // nothing out of sight is copied
         .alert("New Folder", isPresented: $askFolderName) {
             TextField("Name", text: $folderName)
             Button("Create") { m.newFolder(named: folderName); folderName = "" }
@@ -415,6 +433,7 @@ struct FilesView: View {
             Text(m.afcMessage.isEmpty ? (m.afcSelection.isEmpty ? "Select items to copy them to your Mac." : "\(m.afcSelection.count) selected")
                                       : m.afcMessage)
                 .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            if !m.afcBusy { CarryOnButton(m: m, area: .files) }
             Spacer()
             RemoveCopiedButton(m: m)
             if m.afcBusy {
@@ -427,7 +446,7 @@ struct FilesView: View {
                         .buttonStyle(m.afcSelection.isEmpty ? AnyButtonStyle(PrimaryButtonStyle()) : AnyButtonStyle(SoftButtonStyle()))
                 }
                 if !m.afcSelection.isEmpty || !isApp {
-                    Button { copyToMac() } label: { Label("Copy \(m.afcSelection.count) to Mac…", systemImage: "square.and.arrow.down") }
+                    Button { copyToMac() } label: { Label(m.afcSelection.isEmpty ? "Copy to Mac…" : "Copy \(m.afcSelection.count) to Mac…", systemImage: "square.and.arrow.down") }
                         .buttonStyle(PrimaryButtonStyle())
                         .disabled(m.afcSelection.isEmpty || m.isExporting)
                 }

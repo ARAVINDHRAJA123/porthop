@@ -82,14 +82,17 @@ struct PhotoAsset: Identifiable, Hashable {
         let dir = directory.hasPrefix("/") ? String(directory.dropFirst()) : directory
         return "\(dir)/\(filename)"
     }
+    /// Next to the original, also when the edited photo is the one being copied.
     var livePhotoVideoRemotePath: String {
-        (remotePath as NSString).deletingPathExtension + ".MOV"
+        let dir = directory.hasPrefix("/") ? String(directory.dropFirst()) : directory
+        return "\(dir)/\((filename as NSString).deletingPathExtension).MOV"
     }
     var fileExtension: String { (filename as NSString).pathExtension.uppercased() }
     var isHEIC: Bool { fileExtension == "HEIC" || fileExtension == "HEIF" }
     var sizeText: String { fileSize > 0 ? Fmt.bytes(fileSize) : "—" }
     var dimensionsText: String { (width > 0 && height > 0) ? "\(width) × \(height)" : "—" }
-    var durationText: String { (isVideo && duration > 0) ? Fmt.duration(duration) : "" }
+    var length: Double { isVideo ? max(0, duration) : 0 }
+    var durationText: String { length > 0 ? Fmt.duration(length) : "" }
     var kindText: String { isVideo ? "Video" : (isLivePhoto ? "Live Photo" : (isScreenshot ? "Screenshot" : "Photo")) }
     var yearMonthFolder: String { dateCreated.map { Fmt.yearMonth.string(from: $0) } ?? "Unknown Date" }
 
@@ -118,12 +121,16 @@ struct AlbumCategory: Identifiable, Hashable {
     let title: String
     let icon: String
     let isSmart: Bool
-    var assets: [PhotoAsset]
+    let assets: [PhotoAsset]
     let totalBytes: Int64
+    /// The newest pictures in it, for its card on Shores; a group of only videos shows their first frames.
+    let cover: [PhotoAsset]
 
     init(id: String, title: String, icon: String, isSmart: Bool, assets: [PhotoAsset]) {
         self.id = id; self.title = title; self.icon = icon; self.isSmart = isSmart; self.assets = assets
         self.totalBytes = assets.reduce(0) { $0 + max(0, $1.fileSize) }
+        let photos = Array(assets.lazy.filter { !$0.isVideo }.prefix(3))
+        self.cover = photos.isEmpty ? Array(assets.prefix(3)) : photos
     }
     static func == (a: AlbumCategory, b: AlbumCategory) -> Bool { a.id == b.id && a.assets.count == b.assets.count }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
@@ -136,7 +143,68 @@ struct AFCFileEntry: Identifiable, Hashable {
     let isDirectory: Bool
     let size: Int64
     let modifiedDate: String
+    /// When it was modified, down to the second where the device says so, as one number to sort by (20261110183448); 0 if unknown.
+    var stamp: Int64 = 0
     var sizeText: String { isDirectory ? "—" : (size > 0 ? Fmt.bytes(size) : "—") }
+    var kindText: String {
+        if isDirectory { return "Folder" }
+        let ext = (name as NSString).pathExtension.uppercased()
+        return ext.isEmpty ? "File" : "\(Self.kinds.first { $0.value.contains(ext) }?.key ?? "File") · \(ext)"
+    }
+    private static let kinds: [String: Set<String>] = [
+        "Photo": ["JPG", "JPEG", "HEIC", "HEIF", "PNG", "GIF", "WEBP", "DNG", "AVIF", "BMP", "TIF", "TIFF"],
+        "Video": ["MOV", "MP4", "M4V", "3GP", "MKV", "WEBM", "AVI"],
+        "Audio": ["MP3", "M4A", "AAC", "WAV", "OGG", "OPUS", "FLAC", "AMR", "M4R"]
+    ]
+
+    /// "10 Nov 2026 18:34:48" (iPhone) or "2026-11-10 18:34" (Android) as 20261110183448; 0 if it is neither.
+    static func stamp(_ text: String) -> Int64 {
+        let p = text.split { " -:".contains($0) }.map(String.init)
+        guard p.count >= 3 else { return 0 }
+        let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+        let yearFirst = p[0].count == 4
+        guard let y = Int64(p[yearFirst ? 0 : 2]), let d = Int64(p[yearFirst ? 2 : 0]),
+              let mo = Int64(p[1]) ?? months.firstIndex(of: p[1].lowercased()).map({ Int64($0 + 1) }), (1...12).contains(mo) else { return 0 }
+        let time = (3..<6).map { $0 < p.count ? Int64(p[$0]) ?? 0 : 0 }
+        return (y * 10_000 + mo * 100 + d) * 1_000_000 + time[0] * 10_000 + time[1] * 100 + time[2]
+    }
+}
+
+/// Something a list can be sorted by, and what its two directions are called.
+protocol SortOption: CaseIterable, Identifiable, Hashable, RawRepresentable where RawValue == String, AllCases: RandomAccessCollection {
+    var ascendingLabel: String { get }
+    var descendingLabel: String { get }
+    /// Names start at A; sizes, dates and lengths start with the largest, newest and longest.
+    var startsAscending: Bool { get }
+}
+
+enum FileSort: String, SortOption {
+    case name = "Name", size = "Size", date = "Date Modified", kind = "Kind"
+    var id: String { rawValue }
+    var ascendingLabel: String { self == .size ? "Smallest First" : (self == .date ? "Oldest First" : "A to Z") }
+    var descendingLabel: String { self == .size ? "Largest First" : (self == .date ? "Newest First" : "Z to A") }
+    var startsAscending: Bool { self == .name || self == .kind }
+
+    /// `listed` is a folder as the device's listing gives it: folders first, each part by name. Folders stay first, and equal
+    /// items stay in name order. Folders have no size or kind of their own, so those leave them by name.
+    static func sorted(_ listed: [AFCFileEntry], by field: FileSort, ascending: Bool) -> [AFCFileEntry] {
+        let folders = listed.filter(\.isDirectory), files = listed.filter { !$0.isDirectory }
+        func order<K: Comparable>(_ list: [AFCFileEntry], _ key: (AFCFileEntry) -> K, missing: K? = nil) -> [AFCFileEntry] {
+            let keyed = list.enumerated().map { (at: $0.offset, key: key($0.element), item: $0.element) }
+            return keyed.sorted { a, b in
+                if a.key == b.key { return a.at < b.at }
+                if a.key == missing { return false }
+                if b.key == missing { return true }
+                return ascending ? a.key < b.key : a.key > b.key
+            }.map(\.item)
+        }
+        switch field {
+        case .name: return ascending ? folders + files : folders.reversed() + files.reversed()
+        case .size: return folders + order(files, { $0.size })
+        case .date: return order(folders, { $0.stamp }, missing: 0) + order(files, { $0.stamp }, missing: 0)
+        case .kind: return folders + order(files, { $0.kindText })
+        }
+    }
 }
 
 struct AppInfo: Identifiable, Hashable {
@@ -197,15 +265,33 @@ enum MediaFilter: String, CaseIterable, Identifiable {
     }
 }
 
-enum SortField: String, CaseIterable, Identifiable {
-    case date = "Date", size = "File Size", name = "Filename", originalName = "Original Name"
+enum SortField: String, SortOption {
+    case date = "Date", size = "File Size", length = "Video Length", name = "Filename", originalName = "Original Name"
     case folder = "iPhone Folder", resolution = "Resolution", kind = "Kind"
     var id: String { rawValue }
+    var ascendingLabel: String {
+        switch self {
+        case .date: return "Oldest First"
+        case .size, .resolution: return "Smallest First"
+        case .length: return "Shortest First"
+        default: return "A to Z"
+        }
+    }
+    var descendingLabel: String {
+        switch self {
+        case .date: return "Newest First"
+        case .size, .resolution: return "Largest First"
+        case .length: return "Longest First"
+        default: return "Z to A"
+        }
+    }
+    var startsAscending: Bool { ![.date, .size, .resolution, .length].contains(self) }
     /// Strict "a before b" for an ascending sort; ties fall back to the catalog order (Z_PK).
     func ascending(_ a: PhotoAsset, _ b: PhotoAsset) -> Bool? {
         switch self {
         case .date: return a.sortDate == b.sortDate ? nil : a.sortDate < b.sortDate
         case .size: return a.fileSize == b.fileSize ? nil : a.fileSize < b.fileSize
+        case .length: return a.length == b.length ? nil : a.length < b.length
         case .name: return a.filename == b.filename ? nil : a.filename.localizedStandardCompare(b.filename) == .orderedAscending
         case .originalName: return a.originalFilename == b.originalFilename ? nil : a.originalFilename.localizedStandardCompare(b.originalFilename) == .orderedAscending
         case .folder: return a.directory == b.directory ? nil : a.directory < b.directory
@@ -216,6 +302,8 @@ enum SortField: String, CaseIterable, Identifiable {
 
     static func sorted(_ list: [PhotoAsset], by field: SortField, ascending: Bool) -> [PhotoAsset] {
         list.sorted { a, b in
+            // Photos have no length, so they follow the videos in both directions.
+            if field == .length, (a.length > 0) != (b.length > 0) { return a.length > 0 }
             if let r = field.ascending(a, b) { return ascending ? r : !r }
             return a.id < b.id
         }
@@ -313,6 +401,8 @@ struct ReportLine {
     let asset: PhotoAsset
     let savedAs: String
     let note: String
+    /// The Live Photo video next to it, when it is known to be complete.
+    var liveSavedAs = ""
 }
 
 struct ExportManifestEntry: Codable {
@@ -353,11 +443,16 @@ struct ExportSummary: Identifiable {
     var copied = 0
     var skipped = 0
     var liveVideos = 0
+    /// Live Photo videos that are on the phone but didn't come across; the next run fetches them.
+    var liveMissed = 0
     var failures: [ExportFailure] = []
     var notAttempted = 0
     var cancelled = false
     var disconnected = false
     var stalled = false
+    /// The folder went away part-way (its drive was unplugged), or its drive filled up.
+    var folderLost = false
+    var folderFull = false
     var fatalError: String? = nil
     var bytesCopied: Int64 = 0
     var elapsed: TimeInterval = 0
@@ -370,5 +465,36 @@ struct ExportSummary: Identifiable {
     var sendFailures: [String] = []
     /// The options the copy ran with (for removing copied items afterwards).
     var options: ExportOptions? = nil
-    var isClean: Bool { failures.isEmpty && !cancelled && !disconnected && !stalled && fatalError == nil }
+    /// Everything the copy was asked for, and the Android phone it was meant for, to carry on or try again.
+    var assets: [PhotoAsset] = []
+    var androidTarget: Device? = nil
+    /// The device it came from: nothing is carried on with, or removed from, another one.
+    var deviceID = ""
+    /// It ended before every item had its turn.
+    var stoppedShort: Bool { stalled || disconnected || cancelled || folderLost || folderFull }
+    var isClean: Bool { failures.isEmpty && !stoppedShort && fatalError == nil }
+}
+
+/// Photos taken in one month, shown under that month's name while the group is sorted by date.
+struct MonthSection: Sendable {
+    let title: String
+    let range: Range<Int>
+
+    static func group(_ assets: [PhotoAsset]) -> [MonthSection] {
+        let cal = Calendar.current
+        let f = DateFormatter(); f.dateFormat = "MMMM yyyy"
+        var out: [MonthSection] = [], start = 0, key = Int.min, end = Date.distantPast, from = Date.distantFuture
+        for (i, a) in assets.enumerated() {
+            // Most photos fall in the same month as the one before: only a new month needs the calendar.
+            if let d = a.dateCreated, d >= from, d < end { continue }
+            let next = a.dateCreated.map { d -> Int in let c = cal.dateComponents([.year, .month], from: d); return (c.year ?? 0) * 12 + (c.month ?? 1) } ?? -1
+            if let d = a.dateCreated, let month = cal.dateInterval(of: .month, for: d) { from = month.start; end = month.end } else { from = .distantFuture; end = .distantPast }
+            if next == key { continue }
+            if i > start { out.append(MonthSection(title: title(assets[start], f), range: start..<i)) }
+            start = i; key = next
+        }
+        if start < assets.count { out.append(MonthSection(title: title(assets[start], f), range: start..<assets.count)) }
+        return out
+    }
+    private static func title(_ a: PhotoAsset, _ f: DateFormatter) -> String { a.dateCreated.map { f.string(from: $0) } ?? "No date" }
 }

@@ -8,7 +8,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 # The app, and the porthop command line (the same engine, in Helpers next to the tools it drives). Each is compiled for
 # Apple Silicon and for Intel at the same time, then the two halves are joined into one program that runs on both.
 # (The halves are named app-* and cli-*: "PortHop" and "porthop" are the same name on a case-insensitive disk.)
-CLI_SOURCES=(Sources/Models.swift Sources/Device.swift Sources/Catalog.swift Sources/Exporter.swift Sources/Backup.swift Sources/BackupHealth.swift Sources/Android.swift
+CLI_SOURCES=(Sources/Models.swift Sources/Device.swift Sources/Catalog.swift Sources/Exporter.swift Sources/Already.swift Sources/Backup.swift Sources/BackupHealth.swift Sources/Android.swift
   Sources/LocationScrubber.swift Sources/Spyware.swift Sources/BackupReader.swift Sources/BackupCrypto.swift Sources/Apps.swift Sources/Music.swift
   Sources/Vault.swift Sources/TuneUp.swift Sources/Licence.swift CLI/main.swift)
 compile() {
@@ -27,6 +27,8 @@ if [ -f update-key.pub ]; then plutil -replace PortHopUpdateKey -string "$(tr -d
 # PortHop Pro: the licence key's public half (made by make_licence.py), and the build date its year of updates is checked against.
 if [ -f licence-key.pub ]; then plutil -replace PortHopLicenceKey -string "$(tr -d '[:space:]' < licence-key.pub)" "$APP/Contents/Info.plist"; fi
 plutil -replace PortHopBuildDate -string "$(date -u +%Y-%m-%d)" "$APP/Contents/Info.plist"
+# What Safe to Wipe knows about each app.
+mkdir -p "$APP/Contents/Resources/wipecheck" && cp wipecheck/apps.json "$APP/Contents/Resources/wipecheck/"
 # The tune-up's brand profiles.
 mkdir -p "$APP/Contents/Resources/profiles" && cp profiles/*.json "$APP/Contents/Resources/profiles/"
 if [ ! -f AppIcon.icns ]; then Icon/make_icons.sh; fi

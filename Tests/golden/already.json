@@ -1,0 +1,33 @@
+{
+  "files": { "IMG_0001.JPG": 100, "2024-11/IMG_0002.HEIC": 200, "IMG_0003.HEIC": 300, "IMG_0004.HEIC": 410, "IMG_0005.JPG": 50, "IMG_0007.MOV": 700, "IMG_0008.HEIC": 800, "IMG_0008.MOV": 80 },
+  "record": [
+    ["DCIM/100APPLE/IMG_0001.JPG", "IMG_0001.JPG", "IMG_0001.JPG", 100, 100],
+    ["DCIM/100APPLE/IMG_0002.HEIC", "2024-11/IMG_0002.HEIC", "2024-11/IMG_0002.HEIC", 200, 200],
+    ["DCIM/100APPLE/IMG_0003.HEIC", "IMG_0003.HEIC", "IMG_0003.HEIC", 333, 300],
+    ["PhotoData/Mutations/DCIM/100APPLE/IMG_0004/Adjustments/FullSizeRender.heic", "IMG_0004.HEIC", "IMG_0004.HEIC", 410, 410],
+    ["DCIM/100APPLE/IMG_0005.JPG", "IMG_0005.JPG", "IMG_0005.JPG", 500, 500],
+    ["DCIM/100APPLE/IMG_0008.HEIC", "IMG_0008.HEIC", "IMG_0008.HEIC", 800, 800],
+    ["DCIM/100APPLE/IMG_0008.MOV", "IMG_0008.MOV", "IMG_0008.MOV", 80, 80]
+  ],
+  "assets": [
+    { "id": 1, "name": "IMG_0001.JPG", "size": 100, "is": "recorded and there" },
+    { "id": 2, "name": "IMG_0002.HEIC", "size": 200, "is": "recorded and there, in a month folder" },
+    { "id": 3, "name": "IMG_0003.HEIC", "size": 301, "is": "the record is of another photo with this name" },
+    { "id": 4, "name": "IMG_0004.HEIC", "size": 400, "edited": true, "is": "its edited version was copied" },
+    { "id": 5, "name": "IMG_0005.JPG", "size": 500, "is": "recorded, but the file is cut short" },
+    { "id": 6, "name": "IMG_0006.JPG", "size": 600, "cloud": true, "is": "only in iCloud" },
+    { "id": 7, "name": "IMG_0007.MOV", "size": 700, "video": true, "is": "there with the same size, not recorded" },
+    { "id": 8, "name": "IMG_0008.HEIC", "size": 800, "live": true, "is": "a Live Photo with its video" },
+    { "id": 9, "name": "IMG_0009.HEIC", "size": 900, "live": true, "is": "a new Live Photo" }
+  ],
+  "cases": [
+    { "name": "one folder", "options": { "subfolder": "flat" }, "only": [1, 3, 5, 6, 7, 8, 9], "there": 3, "new": 3, "newBytes": 1701, "cloud": 1, "room": 20001701 },
+    { "name": "with Live Photo videos", "options": { "subfolder": "flat", "includeLiveVideo": true }, "only": [1, 8, 9], "there": 2, "new": 1, "newBytes": 900, "cloud": 0, "room": 24000900 },
+    { "name": "by month", "options": { "subfolder": "yearMonth" }, "only": [2], "there": 1, "new": 0, "newBytes": 0, "cloud": 0, "room": 0 },
+    { "name": "edited versions", "options": { "subfolder": "flat", "editedVersions": true }, "only": [1, 4], "there": 2, "new": 0, "newBytes": 0, "cloud": 0, "room": 0 },
+    { "name": "the original of an edited one", "options": { "subfolder": "flat" }, "only": [4], "there": 0, "new": 1, "newBytes": 400, "cloud": 0, "room": 20000400 },
+    { "name": "converted to JPEG", "options": { "subfolder": "flat", "convertHEIC": true }, "only": [1, 9], "there": 1, "new": 1, "newBytes": 900, "cloud": 0, "room": 320000900 },
+    { "name": "everything again", "options": { "subfolder": "flat", "skipExisting": false }, "only": [1, 8], "there": 0, "new": 2, "newBytes": 900, "cloud": 0, "room": 20000900 }
+  ],
+  "copied": [1, 2, 4, 8]
+}

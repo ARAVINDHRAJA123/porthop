@@ -7,6 +7,7 @@ const android = require('./android');
 const ext = (n) => path.extname(n).slice(1).toLowerCase();
 
 /// The phone's camera files that belong to confirmed items (same folder and name; a HEIC may be offered as a JPEG).
+/// This is the Mac's rule for older iOS versions; removing from an iPhone is a Mac feature, where newer ones go by the photo's ID.
 function deletable(assets, files, liveVideos) {
   const key = (folder, name) => folder.toUpperCase() + '/' + name.replace(/\.[^.]*$/, '').toUpperCase();
   const byKey = new Map();

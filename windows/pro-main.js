@@ -149,10 +149,10 @@ module.exports = function proTools(ctx) {
       'vault:entries': ({ device, snapshot }) => { const r = root(); return r && reachable() ? vault.entries(r, String(device), snapshot ? String(snapshot) : null) : []; },
       'vault:thumb': (obj) => thumb(obj),
       'vault:reveal': (obj) => { const r = root(); if (!r) return; if (obj && /^[0-9a-f]{64}\.[a-z0-9]{1,8}$/.test(obj)) shell.showItemInFolder(vault.objectByName(r, obj)); else shell.openPath(r); },
-      'vault:export': async ({ device, snapshot, keys, removeLocation }) => {
+      'vault:export': async ({ device, snapshot, keys, removeLocation, folder }) => {
         const r = root();
         if (!r || !reachable()) return { error: 'Connect the drive that holds the vault.' };
-        const pick = await dialog.showOpenDialog(ctx.win(), { title: 'Copy out of the vault', buttonLabel: 'Copy Here', properties: ['openDirectory', 'createDirectory'] });
+        const pick = folder ? { filePaths: [folder] } : await dialog.showOpenDialog(ctx.win(), { title: 'Copy out of the vault', buttonLabel: 'Copy Here', properties: ['openDirectory', 'createDirectory'] });
         if (pick.canceled || !pick.filePaths[0]) return null;
         let list = vault.entries(r, String(device), snapshot ? String(snapshot) : null);
         if (Array.isArray(keys) && keys.length) { const want = new Set(keys); list = list.filter((e) => want.has(e.key)); }
@@ -161,7 +161,7 @@ module.exports = function proTools(ctx) {
           const out = await vault.exportEntries(list, r, pick.filePaths[0], { removeLocation: !!removeLocation, job,
             onProgress: (done, total) => send('vault:progress', { done, total, text: `Copying ${done} of ${total} out of the vault…` }) });
           if (out.copied) shell.openPath(pick.filePaths[0]);
-          return { ...out, text: `Copied ${out.copied} (${bytes(out.bytes)}), ${out.skipped} already there${out.failed ? `, ${out.failed} couldn't be copied` : ''}.` };
+          return { ...out, folder: pick.filePaths[0], text: `Copied ${out.copied} (${bytes(out.bytes)}), ${out.skipped} already there${out.failed ? `, ${out.failed} couldn't be copied` : ''}.` };
         } finally { endJob('transfer'); }
       },
 
@@ -191,13 +191,19 @@ module.exports = function proTools(ctx) {
         if (!S.device || !isAndroid() || !tune.state || !tune.profile) return { error: 'Open the tune-up again with the phone connected.' };
         const byId = new Map(tune.profile.items.map((i) => [i.id, i]));
         const list = (choices || []).filter((c) => byId.has(c.id)).map((c) => ({ item: byId.get(c.id), removeForUser: !!c.removeForUser }));
-        const r = await tuneup.apply(list, tune.profile, S.device, tools(), tune.state, before || null, journals, (t) => send('tune:progress', t));
-        if (r.error) noteError(r.error);
-        return r;
+        if (working()) return { error: 'Wait for the copy or backup that is running to finish.' };
+        startJob('transfer', 'change');
+        try {
+          const r = await tuneup.apply(list, tune.profile, S.device, tools(), tune.state, before || null, journals, (t) => send('tune:progress', t));
+          if (r.error) noteError(r.error);
+          return r;
+        } finally { endJob('transfer'); }
       },
       'tune:undo': async () => {
         if (!S.device || !isAndroid()) return null;
-        return tuneup.undoAll(S.device.udid, S.device, tools(), journals, (t) => send('tune:progress', t));
+        if (working()) return { error: 'Wait for the copy or backup that is running to finish.' };
+        startJob('transfer', 'change');
+        try { return await tuneup.undoAll(S.device.udid, S.device, tools(), journals, (t) => send('tune:progress', t)); } finally { endJob('transfer'); }
       },
     },
     /// The tune-up section for the phone report (Android), from the newest journal.

@@ -64,6 +64,8 @@ enum CatalogReader {
         let trashedExpr = col("ZTRASHEDSTATE", "0")
         let screenshotExpr = cols.contains("ZISDETECTEDSCREENSHOT") ? "COALESCE(a.ZISDETECTEDSCREENSHOT, 0)"
             : (cols.contains("Z1_ISDETECTEDSCREENSHOT") ? "COALESCE(a.Z1_ISDETECTEDSCREENSHOT, 0)" : "0")
+        // Newer iOS versions replaced ZHASADJUSTMENTS with a state: 0 is untouched, anything else was edited in Photos.
+        let editedExpr = cols.contains("ZHASADJUSTMENTS") ? col("ZHASADJUSTMENTS", "0") : col("ZADJUSTMENTSSTATE", "0")
         let orderExpr = cols.contains("ZDATECREATED") ? "a.ZDATECREATED DESC" : "a.Z_PK DESC"
 
         let sql = """
@@ -71,7 +73,7 @@ enum CatalogReader {
                \(hiddenExpr), \(col("ZFAVORITE", "0")), \(trashedExpr), \(col("ZKIND", "0")),
                \(col("ZDATECREATED", "0")), \(col("ZWIDTH", "0")), \(col("ZHEIGHT", "0")),
                \(col("ZDURATION", "0.0")), \(screenshotExpr), \(col("ZCAMERACAPTUREDEVICE", "0")),
-               \(col("ZKINDSUBTYPE", "0")), \(col("ZHASADJUSTMENTS", "0")),
+               \(col("ZKINDSUBTYPE", "0")), \(editedExpr),
                \(cols.contains("ZCLOUDLOCALSTATE") && cols.contains("ZCLOUDASSETGUID")
                   ? "CASE WHEN COALESCE(a.ZCLOUDASSETGUID, '') != '' AND COALESCE(a.ZCLOUDLOCALSTATE, 1) = 0 THEN 1 ELSE 0 END" : "0"),
                \(col("ZMODIFICATIONDATE", "0"))

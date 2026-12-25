@@ -90,8 +90,9 @@ async function load(device, tools) {
 }
 
 /// Copies songs into a folder as "Artist/Album/01 Title.ext". A file already there with the same size is skipped.
+/// `again`: the songs that could have been copied but didn't come across, so they are worth another go.
 async function copy(songs, folder, device, tools, job, progress = () => {}) {
-  const o = { copied: 0, skipped: 0, failed: [], cancelled: false };
+  const o = { copied: 0, skipped: 0, failed: [], again: [], cancelled: false };
   for (let n = 0; n < songs.length; n++) {
     if (job && job.cancelled) { o.cancelled = true; break; }
     const s = songs[n];
@@ -109,6 +110,7 @@ async function copy(songs, folder, device, tools, job, progress = () => {}) {
     }
     fs.rmSync(part, { force: true });
     o.failed.push(s.title);
+    o.again.push(s.id);
   }
   return o;
 }
@@ -116,7 +118,7 @@ async function copy(songs, folder, device, tools, job, progress = () => {}) {
 /// Sends songs straight to a connected Android phone (Music/…, ringtones to Ringtones), through a temporary folder.
 async function send(songs, device, phone, tools, job, progress = () => {}) {
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'PortHop-music-'));
-  const o = { copied: 0, skipped: 0, failed: [], cancelled: false };
+  const o = { copied: 0, skipped: 0, failed: [], again: [], cancelled: false };
   try {
     for (let n = 0; n < songs.length; n++) {
       if (job && job.cancelled) { o.cancelled = true; break; }
@@ -124,14 +126,14 @@ async function send(songs, device, phone, tools, job, progress = () => {}) {
       progress(n, songs.length, s.title);
       const one = await copy([s], staging, device, tools, job);
       const local = path.join(staging, ...s.savedPath.split('/'));
-      if (one.copied !== 1) { o.failed.push(s.title); continue; }
+      if (one.copied !== 1) { o.failed.push(s.title); o.again.push(...one.again); continue; }
       const dir = s.isRingtone ? android.ROOT + '/Ringtones' : android.ROOT + '/Music/' + s.savedPath.split('/').slice(0, -1).join('/');
       const existing = new Set((await android.list(dir, phone, tools)).map((e) => e.name));
       if (existing.has(path.basename(local))) { o.skipped++; fs.rmSync(local, { force: true }); continue; }
       if (await android.mkdirs(dir, phone, tools) && await android.push(local, dir, existing, phone, tools, job)) {
         await android.scan([`${dir}/${path.basename(local)}`], phone, tools);
         o.copied++;
-      } else o.failed.push(s.title);
+      } else { o.failed.push(s.title); o.again.push(s.id); }
       fs.rmSync(local, { force: true });
     }
   } finally { fs.rmSync(staging, { recursive: true, force: true }); }

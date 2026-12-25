@@ -178,7 +178,8 @@ enum Android {
             if kind == "l", let arrow = name.range(of: " -> ") { name = String(name[..<arrow.lowerBound]) }
             if name.isEmpty || name == "." || name == ".." { continue }
             entries.append(AFCFileEntry(name: name, path: dir == "/" ? "/\(name)" : "\(dir)/\(name)", isDirectory: kind != "-",
-                                        size: Int64(parts[4]) ?? 0, modifiedDate: "\(parts[5]) \(parts[6])"))
+                                        size: Int64(parts[4]) ?? 0, modifiedDate: "\(parts[5]) \(parts[6])",
+                                        stamp: AFCFileEntry.stamp("\(parts[5]) \(parts[6])")))
         }
         entries.sort {
             if $0.isDirectory != $1.isDirectory { return $0.isDirectory }
@@ -207,6 +208,7 @@ enum Android {
         let r = Shell.run(adb, args(device) + ["push", local.path, "\(dir)/\(name)"], onStart: onStart)
         let ok = r?.ok == true
         if ok { existing.insert(name) }
+        else { _ = shell("[ -f \(sh("\(dir)/\(name)")) ] && rm -f -- \(sh("\(dir)/\(name)"))", device: device, tools: tools) }   // the part that arrived; never a folder
         return ok
     }
 

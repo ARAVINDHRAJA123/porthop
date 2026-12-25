@@ -29,34 +29,33 @@ struct ProView: View {
     @State private var key = ""
     @State private var problem = ""
 
+    private static func look(_ feature: String) -> (String, Color) {
+        switch feature {
+        case "Vault": return ("archivebox", Color(nsColor: .systemPurple))
+        case "Tune-up": return ("gauge.with.dots.needle.67percent", Color(nsColor: .systemOrange))
+        case "Hops on plug-in": return ("bolt.fill", Color(nsColor: .systemYellow))
+        case "Chat export": return ("bubble.left.and.bubble.right.fill", Color(nsColor: .systemGreen))
+        case "Screen recording": return ("record.circle", Color(nsColor: .systemRed))
+        default: return ("tablecells", Theme.accent)
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("PortHop Pro").font(.system(size: 26, weight: .bold))
-                Text(Licence.describe(m.licence)).font(.callout).foregroundStyle(m.isPro ? Theme.success : .secondary)
-                Card {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(Licence.features, id: \.0) { f in
-                            HStack(alignment: .top, spacing: 10) {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(f.0).font(.system(size: 13, weight: .semibold))
-                                    Text(f.1).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
+                PageHeader(symbol: m.isPro ? "checkmark.seal.fill" : "sparkles", color: m.isPro ? Theme.success : Theme.accent, title: "PortHop Pro", subtitle: Licence.describe(m.licence)) {
+                    if !m.isPro {
+                        VStack(alignment: .trailing, spacing: 6) {
+                            Button("Buy PortHop Pro…") { NSWorkspace.shared.open(Licence.buyURL) }.buttonStyle(PrimaryButtonStyle())
                         }
-                        Divider()
-                        Text("Always free: copying, albums and search, the spyware check, the phone report, and getting your files back out of a vault. Undoing a tune-up never needs Pro.")
-                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                if !m.isPro {
-                    HStack {
-                        Text(Licence.price).font(.system(size: 13, weight: .medium))
-                        Spacer()
-                        Button("Buy PortHop Pro…") { NSWorkspace.shared.open(Licence.buyURL) }.buttonStyle(PrimaryButtonStyle())
-                    }
+                if !m.isPro { Text(Licence.price).font(.system(size: 14, weight: .medium)) }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top), count: 3), spacing: 14) {
+                    ForEach(Licence.features, id: \.0) { f in IdeaCard(symbol: Self.look(f.0).0, color: Self.look(f.0).1, title: f.0, text: f.1) }
                 }
+                Label("Always free: copying, albums and search, the spyware check, the phone report, and getting your files back out of a vault. Undoing a tune-up never needs Pro.", systemImage: "heart.fill")
+                    .font(.system(size: 12.5)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                 Card {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(m.isPro ? "Your licence key" : "Already have a key?").font(.system(size: 13, weight: .semibold))
@@ -80,8 +79,9 @@ struct ProView: View {
                     Button { NSWorkspace.shared.open(Licence.faqURL) } label: { Label("Help with USB and Trust", systemImage: "questionmark.circle") }.buttonStyle(SoftButtonStyle())
                 }
             }
-            .padding(24)
-            .frame(maxWidth: 680, alignment: .leading)
+            .padding(.horizontal, Page.margin).padding(.top, Page.top).padding(.bottom, 20)
+            .frame(maxWidth: 980, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("PortHop Pro")
         .onAppear { m.refreshLicence() }
@@ -135,41 +135,44 @@ struct VaultView: View {
             header
             if m.vaultPlace == nil { intro } else if !m.vaultReachable { missing } else { controls; content }
         }
-        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, Page.margin).padding(.top, Page.top).padding(.bottom, 20)
         .navigationTitle("Vault")
         .onAppear { m.refreshVault() }
     }
 
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Vault").font(.system(size: 22, weight: .bold))
-                if let root = m.vaultRoot {
-                    Text(m.vaultReachable ? "\(root.path) · \(Fmt.count(m.vaultStatus.objects)) files · \(Fmt.bytes(m.vaultStatus.bytes)) · \(m.vaultStatus.snapshots.count) snapshot\(m.vaultStatus.snapshots.count == 1 ? "" : "s")" : root.path)
-                        .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                } else {
-                    Text("Every photo and video from your phones, kept once on your drive, with each day's version.").font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            Button(m.vaultPlace == nil ? "Choose a Drive…" : "Change…") { choosePlace() }.buttonStyle(SoftButtonStyle()).disabled(m.vaultBusy)
+        PageHeader(symbol: "archivebox", color: Color(nsColor: .systemPurple), title: "Vault", subtitle: headline) {
+            if m.vaultPlace != nil { Button("Change…") { choosePlace() }.buttonStyle(SoftButtonStyle()).disabled(m.vaultBusy) }
         }
+    }
+
+    private var headline: String {
+        guard let root = m.vaultRoot else { return "Every photo and video from your phones, kept once on your drive, with each day's version." }
+        guard m.vaultReachable else { return root.path }
+        let n = m.vaultStatus.snapshots.count
+        return "\(root.path) · \(Fmt.count(m.vaultStatus.objects)) files · \(Fmt.bytes(m.vaultStatus.bytes)) · \(n) snapshot\(n == 1 ? "" : "s")"
     }
 
     private var intro: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("How the vault works").font(.system(size: 14, weight: .semibold))
-                Text("Choose an external drive. Each backup copies only photos and videos the vault doesn't have yet; a picture already there from another phone isn't stored twice. Every backup is kept as a dated snapshot, and photos you delete on the phone stay in the vault, marked as deleted. Originals are kept exactly as they are on the phone, with edited versions and Live Photo videos beside them.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                Button("Choose a Drive…") { choosePlace() }.buttonStyle(PrimaryButtonStyle())
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(alignment: .top, spacing: 14) {
+                IdeaCard(symbol: "square.on.square.dashed", color: Theme.accent, title: "Each photo once", text: "A backup copies only what the vault doesn't have yet. The same picture on two phones isn't stored twice.")
+                IdeaCard(symbol: "calendar", color: Color(nsColor: .systemOrange), title: "Every day kept", text: "Each backup is a dated snapshot, so you can go back to how the library looked on any of them.")
+                IdeaCard(symbol: "trash.slash", color: Color(nsColor: .systemGreen), title: "Deleted isn't gone", text: "Photos you delete on the phone stay in the vault, marked as deleted. Originals, edits and Live Photo videos are kept as they are.")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 14) {
+                Button { choosePlace() } label: { Label("Choose a Drive…", systemImage: "externaldrive.badge.plus") }.buttonStyle(PrimaryButtonStyle())
+                Text("PortHop makes a “PortHop Vault” folder on it and never formats the drive.").font(.system(size: 12.5)).foregroundStyle(Theme.secondary)
             }
         }
+        .padding(.top, 8)
     }
 
     private var missing: some View {
-        Card {
-            Text("Connect the drive with the vault (\(m.vaultPlace?.path ?? "")), or choose another place.").font(.callout)
+        EmptyPage(symbol: "externaldrive.badge.questionmark", title: "The vault's drive isn't connected", text: "Plug in the drive that holds \(m.vaultPlace?.path ?? "the vault"), or choose another place.", color: Theme.warning) {
+            Button("Choose Another Place…") { choosePlace() }.buttonStyle(SoftButtonStyle())
         }
     }
 
@@ -197,6 +200,7 @@ struct VaultView: View {
                     }.buttonStyle(SoftButtonStyle())
                 }
             }
+            SetbackCard(m: m, area: .vault)
             if !m.vaultMessage.isEmpty {
                 Text(m.vaultMessage).font(.callout).foregroundStyle(m.vaultMessageIsError ? Theme.danger : Theme.secondary)
             }
@@ -327,17 +331,16 @@ struct TuneUpView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Tune-up").font(.system(size: 22, weight: .bold))
-                    Text(m.tuneProfile?.name ?? (m.tuneState == nil ? "Measures the phone, switches off ad and extra apps, and undoes it all in one click." :
+                PageHeader(symbol: "gauge.with.dots.needle.67percent", color: Color(nsColor: .systemOrange), title: "Tune-up",
+                           subtitle: m.tuneProfile?.name ?? (m.tuneState == nil ? "Measures the phone, switches off ad and extra apps, and undoes it all in one click." :
                             "PortHop has no profile for \(m.tuneState?.manufacturer ?? "this phone") yet. Measuring works; switching apps off is for Xiaomi, Redmi and POCO phones for now."))
-                        .font(.callout).foregroundStyle(.secondary)
-                }
                 if !m.isAndroid {
-                    Card { Text("Tune-up is for Android phones. iPhones don't allow a computer to switch apps off.").font(.callout) }
+                    EmptyPage(symbol: "gauge.with.dots.needle.67percent", title: "For Android phones", text: "iPhones don't let a computer switch apps off. Connect an Android phone to use Tune-up.", color: Color(nsColor: .systemOrange)) { EmptyView() }
+                        .padding(.top, 60)
                 } else {
                     if !m.isPro { ProLock(m: m, feature: "Switching apps off") }
                     actions
+                    SetbackCard(m: m, area: .tune)
                     if !m.tuneMessage.isEmpty {
                         HStack(spacing: 8) {
                             if m.tuneBusy { ProgressView().controlSize(.small) }
@@ -348,7 +351,7 @@ struct TuneUpView: View {
                     if let p = m.tuneProfile { checklist(p) }
                 }
             }
-            .padding(24)
+            .padding(.horizontal, Page.margin).padding(.top, Page.top).padding(.bottom, 20)
         }
         .navigationTitle("Tune-up")
         .onAppear { if m.tuneState == nil { m.loadTuneUp() } }

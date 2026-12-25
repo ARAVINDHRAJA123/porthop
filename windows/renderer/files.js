@@ -4,23 +4,46 @@
 // MARK: files on the device
 
 let pendingFolder = null;
+const fileOrder = { sort: 'name', ascending: true };   // kept while moving between folders
+const FILE_SORTS = [['name', 'Name, A to Z', true], ['name', 'Name, Z to A', false], ['size', 'Largest first', false], ['size', 'Smallest first', true],
+  ['date', 'Newest first', false], ['date', 'Oldest first', true], ['kind', 'Kind, A to Z', true], ['kind', 'Kind, Z to A', false]];
 function filesView() {
   const appId = selection.startsWith('app:') ? selection.slice(4) : null;
   const appName = appId ? (state.apps.find((a) => a.id === appId) || { name: 'App' }).name : null;
   const title = isAndroid() ? 'Phone Storage' : (appName || 'Media Files');
-  let cur = { root: '/', path: '/', entries: [], canAdd: false }, busy = false;
+  let cur = { root: '/', path: '/', entries: [], canAdd: false, loading: true }, busy = false;
   const crumbs = h('div', { class: 'crumbs' }), msg = h('div', { class: 'msg' }), buttons = h('div', { style: 'display:flex;gap:10px' });
   const table = new VTable({
     rowKey: (e) => e.path,
-    columns: [{ title: 'Name', flex: true, cell: (e) => (e.isDirectory ? '📁  ' : '') + e.name, tip: true }, { title: 'Size', width: 110, cls: 'sec tn', cell: (e) => (e.isDirectory ? '—' : bytes(e.size)) }, { title: 'Modified', width: 190, cls: 'sec tn', cell: (e) => e.modified }],
-    onOpen: (e) => { if (e.isDirectory) open(e.path); },
+    columns: [{ title: 'Name', flex: true, cell: (e) => h('span', { class: 'fname' + (e.isDirectory ? ' dir' : '') }, icon(e.isDirectory ? 'folder' : 'file'), e.name), tip: true, tipText: (e) => e.name, sort: 'name', ascFirst: true }, { title: 'Kind', width: 130, cls: 'sec', cell: fileKind, sort: 'kind', ascFirst: true },
+      { title: 'Size', width: 110, cls: 'sec tn', cell: (e) => (e.isDirectory ? '—' : bytes(e.size)), sort: 'size' }, { title: 'Modified', width: 160, cls: 'sec tn', cell: (e) => e.modified, sort: 'date' }],
+    onSort: (sort, asc) => setOrder(sort, asc),
+    onOpen: (e) => { if (e.isDirectory) open(e.path); else peek(e); },
     onSelect: () => drawBar(),
-    empty: () => [h('b', {}, 'This folder is empty'), cur.canAdd ? h('span', {}, 'Drag files here, or click Add Files.') : null],
+    empty: () => cur.loading ? [h('span', {}, 'Reading the folder…')] : cur.silent ? [] : find && cur.entries.length ? [h('b', {}, 'Nothing matches'), h('span', {}, `No name in this folder has “${find}” in it. Other folders aren’t searched.`),
+      h('button', { class: 'btn', style: 'justify-self:center;margin-top:8px', onclick: () => { find = search.value = ''; show(cur.entries); } }, 'Clear Search')] : [h('b', {}, 'This folder is empty'), cur.canAdd ? h('span', {}, 'Drag files here, or click Add Files.') : null],
   });
   const setMsg = (t) => { msg.textContent = t; };
+  // A job that failed in another app's files has no place here.
+  if (lastFilesApp !== appId) clearSetback('files');
+  lastFilesApp = appId;
+  const unread = (r, again) => { clearSetback('files', true); if (r && r.silent) stuck('files', 'The folder could not be read.', { cause: isAndroid() ? 'adb' : 'unplugged', loading: true, retry: again }); };
+  let find = '';
+  const search = h('input', { class: 'search', placeholder: 'Search this folder', oninput: () => { find = search.value.trim(); show(cur.entries); } });
+  const show = (entries, keep) => { cur.entries = entries; const want = find.toLowerCase(); table.setRows(sortFiles(want ? entries.filter((e) => e.name.toLowerCase().includes(want)) : entries, fileOrder.sort, fileOrder.ascending), keep); };
+  const orderName = () => FILE_SORTS.find(([f, , asc]) => f === fileOrder.sort && asc === fileOrder.ascending)[1];
+  const sortBtn = h('button', { class: 'btn', title: 'Choose the order', onclick: (e) => popover(e.currentTarget, FILE_SORTS.map(([f, t, asc]) => [t, t === orderName() ? 'check' : '', () => setOrder(f, asc)])) }, orderName(), icon('chev'));
+  const setOrder = (sort, ascending) => {
+    Object.assign(fileOrder, { sort, ascending });
+    table.sort = sort; table.asc = ascending; table.drawHead();
+    sortBtn.firstChild.textContent = orderName();
+    show(cur.entries, true);
+  };
+  table.sort = fileOrder.sort; table.asc = fileOrder.ascending; table.drawHead();
   const apply = (r) => {
     if (!r) return;
-    cur = r; table.setRows(r.entries);
+    if (r.path !== cur.path) find = search.value = '';
+    cur = r; show(r.entries);
     const parts = r.path.slice(r.root.length).split('/').filter(Boolean);
     const list = [[appName && !isAndroid() ? appName : kindWord(), r.root]];
     let acc = r.root === '/' ? '' : r.root;
@@ -29,53 +52,77 @@ function filesView() {
       ...list.flatMap(([name, p], i) => [i ? h('span', {}, '›') : null, h('button', { class: i === list.length - 1 ? 'last' : '', onclick: () => open(p) }, name)]));
     drawBar();
   };
-  const open = async (p) => apply(await api.call('files:list', p));
+  const open = async (p) => { const r = await api.call('files:list', p); apply(r); unread(r, () => pageActs.files.open(p)); };
   const drawBar = () => {
-    const n = table.selected.size;
+    const n = table.selected.size, one = n === 1 ? cur.entries.find((e) => table.selected.has(e.path)) : null;
     if (!busy && !msg.dataset.keep) setMsg(n ? `${n} selected` : 'Select items to copy them to this computer.');
     buttons.replaceChildren(...(busy ? [h('button', { class: 'btn', onclick: () => api.call('files:stop') }, 'Stop')] : [
+      carryOnSlot('files'), removeCopiedButton(),
+      one && !one.isDirectory ? h('button', { class: 'btn', title: 'Opens a copy on this computer. Nothing changes on the device.', onclick: () => peek(one) }, icon('file'), 'Open') : null,
       cur.canAdd ? h('button', { class: 'btn', onclick: newFolder }, icon('plus'), 'New Folder') : null,
       cur.canAdd ? h('button', { class: 'btn' + (n ? '' : ' primary'), onclick: async () => upload(await api.call('pick:files')) }, icon('up'), 'Add Files…') : null,
-      n || !cur.canAdd ? h('button', { class: 'btn primary', disabled: !n, onclick: download }, icon('down'), `Copy ${n} to Computer…`) : null]));
+      n || !cur.canAdd ? h('button', { class: 'btn primary', disabled: !n, onclick: download }, icon('down'), n ? `Copy ${count(n)} to Computer…` : 'Copy to Computer…') : null]));
   };
   const work = async (fn) => { busy = true; delete msg.dataset.keep; drawBar(); try { await fn(); } finally { busy = false; msg.dataset.keep = '1'; drawBar(); setTimeout(() => delete msg.dataset.keep, 50); } };
-  const upload = (paths) => paths && paths.length && work(async () => {
-    const r = await api.call('files:upload', paths);
+  const upload = (paths, into) => paths && paths.length && work(async () => {
+    clearSetback('files'); carryOn('files', null);
+    const r = await api.call('files:upload', { paths, into });
     if (!r) return setMsg('Another copy is still running.');
-    table.setRows(r.entries); cur.entries = r.entries;
-    setMsg(r.cancelled ? `Stopped. ${r.added} of ${r.total} added.` : r.added === r.total ? `Added ${plural(r.added, 'item')}.` + (appName ? ` Open ${appName} on the ${kindWord()} to see ${r.added === 1 ? 'it' : 'them'}.` : '') : `Added ${r.added} of ${r.total}. ${r.total - r.added} could not be added.`);
+    show(r.entries);
+    if (r.cancelled && r.left.length) carryOn('files', () => pageActs.files.upload(r.left, r.dir));
+    setMsg(r.cancelled ? `Stopped. ${r.added} of ${r.total} added.` : r.added === r.total ? `Added ${plural(r.added, 'item')}.` + (appName ? ` Open ${appName} on the ${kindWord()} to see ${r.added === 1 ? 'it' : 'them'}.` : '') : '');
+    if (r.failed.length && !r.cancelled) stuck('files', `Added ${r.added} of ${r.total}. ${r.failed.length} could not be added.`, { label: 'Add Those Again', retry: () => pageActs.files.upload(r.failed, r.dir) });
   });
   const download = async () => {
     const folder = await api.call('pick:folder', 'Choose where to copy');
-    if (!folder) return;
+    if (folder) fetchInto(cur.entries.filter((e) => table.selected.has(e.path)), folder);
+  };
+  const fetchInto = (entries, folder) => {
     work(async () => {
-      const r = await api.call('files:download', { paths: [...table.selected], folder });
+      clearSetback('files'); carryOn('files', null);
+      const r = await api.call('files:download', { entries, folder, app: appId || null });
       if (!r) return setMsg('Another copy is still running.');
-      setMsg(r.cancelled ? `Stopped. ${r.saved} of ${r.total} copied.` : r.saved === r.total ? `Copied ${plural(r.saved, 'item')}.` : `Copied ${r.saved} of ${r.total}. ${r.total - r.saved} could not be copied.`);
+      if (r.cancelled && r.left.length) carryOn('files', () => pageActs.files.download(r.left, folder));
+      setMsg(r.cancelled ? `Stopped. ${r.saved} of ${r.total} copied.` : r.saved === r.total ? `Copied ${plural(r.saved, 'item')}.` : '');
+      if (r.failed.length && !r.cancelled) stuck('files', `Copied ${r.saved} of ${r.total}. ${r.failed.length} could not be copied.`, { cause: r.cause, label: 'Copy Those Again', retry: () => pageActs.files.download(r.failed, folder) });
+    });
+  };
+  const peek = (entry) => {
+    if (busy) return;
+    work(async () => {
+      clearSetback('files');
+      setMsg(`Opening ${entry.name}…`);
+      const r = await api.call('files:peek', { entry, app: appId || null });
+      setMsg(!r ? 'Another copy is still running.' : '');
+      if (r && r.problem) stuck('files', r.problem, { cause: isAndroid() ? 'adb' : 'locked', retry: () => pageActs.files.peek(entry) });
     });
   };
   const newFolder = async () => {
     const name = await promptBox('New folder', `Creates a folder here on your ${kindWord()}.`, 'Folder name', 'Create');
-    if (!name) return;
-    const r = await api.call('files:mkdir', name);
-    if (r) { table.setRows(r.entries); cur.entries = r.entries; msg.dataset.keep = '1'; setMsg(r.ok ? `Created “${name}”.` : 'The folder could not be created.'); setTimeout(() => delete msg.dataset.keep, 50); }
+    if (name) makeFolder(name);
   };
+  const makeFolder = async (name) => {
+    const r = await api.call('files:mkdir', name);
+    if (r && !r.ok) stuck('files', `“${name}” could not be created.`, { cause: isAndroid() ? 'adb' : 'locked', retry: () => pageActs.files.mkdir(name) });
+    if (r) { show(r.entries); msg.dataset.keep = '1'; setMsg(r.ok ? `Created “${name}”.` : ''); setTimeout(() => delete msg.dataset.keep, 50); }
+  };
+  pageActs.files = { open, again: () => open(cur.path), upload, download: fetchInto, peek, mkdir: makeFolder, start: () => drawMain(true) };
   filesProgress = (t) => { if (busy) setMsg(t); };
-  const el = viewBox(h('div', { class: 'head' }, h('div', { class: 'big', style: `background:${isAndroid() ? '#3ecf74' : appId ? '#35c9a5' : '#8a8894'}` }, icon(appId ? 'app' : 'folder')),
-    h('div', {}, h('h2', {}, title), h('div', { class: 'dim' }, isAndroid() ? "Everything in the device's shared storage: Camera (DCIM), Pictures, Download and more. Drag files in, or copy them out."
-      : appId ? `Files you add here appear inside ${appName} on your ${kindWord()}. Drag files in, or copy them out.` : 'The media area the device shares over USB. You can copy from here, but not add to it. For photos, use the albums on the left.'))),
-    crumbs, table.el, h('div', { class: 'actionbar' }, msg, removeCopiedButton(), buttons));
+  const el = viewBox(h('div', { class: 'head-wrap' }, pageHead(appId ? 'app' : 'folder', isAndroid() ? '#2fae5f' : appId ? '#1fa587' : 'var(--md-primary)', title, isAndroid() ? "Everything in the device's shared storage: Camera (DCIM), Pictures, Download and more. Drag files in, or copy them out."
+      : appId ? `Files you add here appear inside ${appName} on your ${kindWord()}. Drag files in, or copy them out.` : 'The media area the device shares over USB. You can copy from here, but not add to it. For photos, use Shores.', search)),
+    h('div', { class: 'crumb-row' }, crumbs, sortBtn), setbackSlot('files'), table.el, h('div', { class: 'actionbar' }, msg, buttons));
   el.addEventListener('dragover', (e) => { if (cur.canAdd && !busy) { e.preventDefault(); el.classList.add('drop'); } });
   el.addEventListener('dragleave', () => el.classList.remove('drop'));
   el.addEventListener('drop', (e) => { e.preventDefault(); el.classList.remove('drop'); if (cur.canAdd && !busy) upload([...e.dataTransfer.files].map((f) => api.pathOf(f)).filter(Boolean)); });
   (async () => {
-    apply(await api.call('files:open', appId));
+    const first = await api.call('files:open', appId);
+    apply(first); unread(first, () => pageActs.files.start());
     if (pendingFolder) { const p = pendingFolder; pendingFolder = null; await open(p); }
     if (pendingUploads) { const u = pendingUploads; pendingUploads = null; upload(u); }
   })();
   return el;
 }
-let filesProgress = null;
+let filesProgress = null, lastFilesApp = null;
 
 // MARK: backups
 
@@ -84,7 +131,7 @@ let backupProgress = null, backupWaiting = null, backupRunning = false, pendingA
 function backupView() {
   const kind = kindWord();
   const list = h('div', {}), folderText = h('span', { class: 'bk-path' }), drivesRow = h('div', { class: 'drives' });
-  let restoringNow = false, latest = null, started = 0, timer = null, encrypted = null;
+  let restoringNow = false, stopped = false, latest = null, started = 0, timer = null, encrypted = null;
   // The hero: device, flowing dots, this computer; the title and what is happening.
   const flow = h('div', { class: 'bk-flow' }, h('div', { class: 'bk-end' }, icon('phone')), h('div', { class: 'bk-line' }, ...[0, 1, 2, 3, 4, 5].map((i) => h('i', { style: `animation-delay:${i * 0.3}s` }))), h('div', { class: 'bk-end' }, icon('drive')));
   const title = h('div', { class: 'bk-title' }), sub = h('div', { class: 'dim bk-sub' });
@@ -96,7 +143,7 @@ function backupView() {
   const addPw = h('button', { class: 'btn hidden', onclick: () => protectSheet() }, icon('lock'), 'Include passwords too…');
   const stop = h('button', { class: 'btn hidden', onclick: async () => {
     if (restoringNow && !await confirmBox('Stop the restore?', `The ${kind} may be left incomplete until you run the restore again.`, 'Stop Restore')) return;
-    stop.disabled = true; api.call('backup:stop');
+    stopped = true; stop.disabled = true; api.call('backup:stop');
   } }, 'Stop');
   const hero = h('div', { class: 'card bk-hero' }, h('div', { class: 'bk-top' }, flow, h('div', { class: 'bk-words' }, title, sub), ring), bar, steps, stats,
     h('div', { class: 'bk-actions' }, state.canBackup ? start : h('div', { class: 'note' }, 'The backup tool is missing from this copy of the app.'), addPw, stop));
@@ -150,8 +197,7 @@ function backupView() {
   const connection = h('div', { class: 'card bk-side' }, h('h3', {}, icon('cable'), ' Connection'),
     tip('lock', `Keep the ${kind} unlocked. For a long backup, set Auto-Lock to Never (Settings › Display & Brightness).`),
     tip('refresh', 'If it disconnects, the backup waits and carries on by itself.'),
-    tip('cable', 'A USB-C or USB 3 data cable plugged straight into the computer is much faster than an old or charge-only cable.'),
-    h('button', { class: 'link', style: 'margin-top:8px;text-align:left', onclick: () => go('nav_screen') }, `Screen hard to see? Show the ${kind}’s screen here`));
+    tip('cable', 'A USB-C or USB 3 data cable plugged straight into the computer is much faster than an old or charge-only cable.'));
   const safety = h('div', { class: 'card bk-side' });
   const drawSafety = () => {
     const today = latest && latest.date && new Date(latest.date).toDateString() === new Date().toDateString();
@@ -171,18 +217,30 @@ function backupView() {
   const where = h('div', { class: 'card bk-side' }, h('h3', {}, icon('folder'), ' Saved in'), folderText,
     h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: async () => { const p = await api.call('pick:folder', 'Choose a backup folder'); if (p) setFolder(p); } }, 'Change…')), drivesRow);
 
+  let sizes = {}, listed = [];
+  const loadSizes = async () => { const s = await api.call('backup:sizes'); if (!list.isConnected) return; sizes = s; drawList(listed); };
+  const trashBackup = async (b, items) => {
+    const only = items.filter((x) => x.deviceName === b.deviceName).length === 1;
+    if (!await confirmBox('Move this backup to the Recycle Bin?', `${b.deviceName}${b.date ? `, made ${new Date(b.date).toLocaleString()}` : ''}. ${only ? 'It is the only backup of this device here. ' : ''}It takes up room until you empty the Recycle Bin. Nothing changes on the device.`, 'Move to Recycle Bin')) return;
+    clearSetback('backup');
+    const problem = await api.call('backup:trash', b.path);
+    if (problem) stuck('backup', problem, { cause: 'saving', needsDevice: false, retry: () => pageActs.backup.trash(b, items) });
+    drawList(await api.call('backup:list'));
+  };
   const drawList = (items) => {
-    latest = items.find((b) => state.device && b.path.replace(/[\\/]+$/, '').endsWith(state.device.udid)) || items[0] || null;
+    listed = items;
+    latest = items.find((b) => b.mine) || null;
     if (!backupRunning) idleText();
     list.replaceChildren(...(items.length ? items.map((b) => h('div', { class: 'bk-row' },
-      h('div', { class: 'bk-row-main' }, h('b', {}, b.deviceName), h('div', { class: 'dim' }, [b.date ? new Date(b.date).toLocaleString() : 'Unfinished', b.osVersion ? `iOS ${b.osVersion}` : null, b.encrypted ? 'Password protected' : 'Passwords not included'].filter(Boolean).join(' · '))),
+      h('div', { class: 'bk-row-main' }, h('b', {}, b.deviceName), h('div', { class: 'dim' }, [b.date ? new Date(b.date).toLocaleString() : 'Unfinished', b.osVersion ? `iOS ${b.osVersion}` : null, b.encrypted ? 'Password protected' : 'Passwords not included', sizes[b.path] ? bytes(sizes[b.path]) : null].filter(Boolean).join(' · '))),
       b.encrypted ? icon('lock') : null,
       h('button', { class: 'btn', onclick: () => check(b.path) }, 'Check'),
       h('button', { class: 'btn', onclick: () => api.call('reveal', b.path) }, 'Show'),
-      h('button', { class: 'btn', disabled: !b.date || !state.canBackup, onclick: () => restoreSheet(b) }, 'Restore…'))) : [h('div', { class: 'dim' }, 'No backups in this folder yet.')]));
+      h('button', { class: 'btn', disabled: !b.date || !state.canBackup, onclick: () => restoreSheet(b) }, 'Restore…'),
+      h('button', { class: 'tb-btn', disabled: backupRunning, title: 'Move this backup to the Recycle Bin…', 'aria-label': 'Move to Recycle Bin', onclick: () => trashBackup(b, items) }, icon('trash')))) : [h('div', { class: 'dim' }, 'No backups in this folder yet.')]));
     drawSafety();
   };
-  const setFolder = async (p) => { drawList(await api.call('backup:folder', p)); folderText.textContent = '‎' + p; };
+  const setFolder = async (p) => { drawList(await api.call('backup:folder', p)); loadSizes(); folderText.textContent = '‎' + p; };
   async function refreshProtection() {
     const p = await api.call('backup:preflight');
     encrypted = p ? p.encrypted : null;
@@ -216,7 +274,7 @@ function backupView() {
     const name = state.details.name;
     const tick = h('input', { type: 'checkbox' }), word = h('input', { type: 'text', placeholder: 'RESTORE', style: 'width:140px' });
     const pw = b.encrypted ? h('input', { type: 'password', placeholder: 'Backup password', style: 'width:100%;margin-bottom:8px' }) : null;
-    const goBtn = h('button', { class: 'btn primary', disabled: true, onclick: () => { const password = pw ? pw.value : null; closeModal(); run({ path: b.path, password }); } }, 'Restore Now');
+    const goBtn = h('button', { class: 'btn primary', disabled: true, onclick: () => { const password = pw ? pw.value : null; closeModal(); run({ path: b.path, password, entry: b }); } }, 'Restore Now');
     const ok = () => { goBtn.disabled = !(tick.checked && word.value.trim().toUpperCase() === 'RESTORE' && (!pw || pw.value)); };
     for (const el of [tick, word, pw]) if (el) { el.addEventListener('input', ok); el.addEventListener('change', ok); }
     const point = (t) => h('div', { style: 'display:flex;gap:9px;padding:3px 0' }, h('span', { style: 'color:var(--orange)' }, '▲'), h('span', {}, t));
@@ -233,7 +291,8 @@ function backupView() {
       h('div', { class: 'foot' }, h('button', { class: 'btn', onclick: closeModal }, 'Cancel'), goBtn)));
   }
   async function run(restore) {
-    restoringNow = !!restore;
+    restoringNow = !!restore; stopped = false;
+    clearSetback('backup');
     backupRunning = true; started = Date.now();
     hero.classList.add('running'); hero.classList.remove('waiting');
     start.classList.add('hidden'); addPw.classList.add('hidden'); stop.classList.remove('hidden'); stop.disabled = false;
@@ -245,18 +304,22 @@ function backupView() {
     backupWaiting = (w) => { hero.classList.toggle('waiting', !!w); if (w) title.textContent = `Waiting for the ${kind} to reconnect`; else title.textContent = `Backing up ${state.details ? state.details.name : 'the ' + kind}`; };
     const auto = !restore && pendingAutoBackup;
     pendingAutoBackup = false;
-    const problem = restore ? await api.call('backup:restore', restore) : await api.call('backup:start');
-    backupRunning = false; backupProgress = null; backupWaiting = null; clearInterval(timer);
+    const told = restore ? await call('backup:restore', { path: restore.path, password: restore.password }) : await call('backup:start', { automatic: auto });
+    const problem = told && told.error ? told.error : told;
+    backupRunning = false; loadSizes(); backupProgress = null; backupWaiting = null; clearInterval(timer);
     if (auto) api.call('notify', problem ? { title: 'The automatic backup didn’t finish', body: problem } : { title: 'Backup complete', body: `${state.details ? state.details.name : 'The device'} is backed up.` });
     hero.classList.remove('running', 'waiting'); start.classList.remove('hidden'); stop.classList.add('hidden'); bar.classList.add('hidden'); steps.classList.add('hidden'); stats.classList.add('hidden'); ring.classList.add('hidden');
     drawList(await api.call('backup:list'));
-    sub.textContent = problem || (restore ? `Restore complete. The ${kind} is restarting and will reappear here when it is back.` : 'Backup complete.');
+    // A restore is never started again without its warning and the word RESTORE.
+    if (problem && !stopped) stuck('backup', problem, restore ? { label: 'Restore Again…', retry: () => pageActs.backup.restore(restore.entry) } : { label: /disconnect|locked|come back/i.test(problem) ? 'Carry On Backing Up' : 'Try Again', retry: () => pageActs.backup.start() });
+    else sub.textContent = problem || (restore ? `Restore complete. The ${kind} is restarting and will reappear here when it is back.` : 'Backup complete.');
     if (!problem && !restore && latest) check(latest.path);
     refreshProtection();
   }
   (async () => {
     folderText.textContent = '‎' + state.backupFolder;
     drawList(await api.call('backup:list'));
+    loadSizes();
     if (latest) check(latest.path);
     autoBox.checked = await api.call('backup:auto');
     showWifi(await api.call('backup:wifi'));
@@ -265,11 +328,12 @@ function backupView() {
     for (const d of await api.call('drives')) drivesRow.append(h('button', { class: 'chip', onclick: () => setFolder(d.path + (/[\\/]$/.test(d.path) ? '' : '/') + 'Phone Backups') }, `${d.name} · ${bytes(d.free)} free`));
   })();
   idleText(); drawProtect(); drawSafety();
+  pageActs.backup = { start: () => run(null), restore: restoreSheet, trash: trashBackup };
   return viewBox(h('div', { class: 'scroll' }, h('div', { class: 'pad bk-page' },
-    h('h1', {}, 'Backups'), h('div', { class: 'dim', style: 'margin-top:4px' }, `A complete copy of the ${kind} on this computer: messages, apps and their data, settings and photos. Restore it onto this ${kind} or a new one.`),
-    state.noPhotos && state.warnings[0] ? h('div', { class: 'dim', style: 'margin-top:6px;color:var(--orange)' }, icon('warn'), ' ', state.warnings[0]) : null,
+    pageHead('clock', '#f0883e', 'Backups', `A complete copy of the ${kind} on this computer: messages, apps and their data, settings and photos. Restore it onto this ${kind} or a new one.`),
+    state.noPhotos && state.warnings[0] ? libraryTrouble(state.warnings[0]) : null,
     h('div', { class: 'bk-grid' },
-      h('div', { class: 'bk-main' }, hero, checkBox, h('div', { class: 'card' }, h('h3', {}, 'Backups in this folder'), list),
+      h('div', { class: 'bk-main' }, setbackSlot('backup'), hero, checkBox, h('div', { class: 'card' }, h('h3', {}, 'Backups in this folder'), list),
         h('button', { class: 'link', onclick: () => go('nav_check') }, icon('shield'), ' Check the newest backup for spyware')),
       h('div', { class: 'bk-aside' }, protect, connection, safety, automatic, where)))));
 }

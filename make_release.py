@@ -125,7 +125,7 @@ def main():
 
 porthop/        PortHop itself (MIT licence): the Mac app, the Windows app, their helpers and build scripts.
 mac-tools/      The exact source releases the Mac app's bundled tools were built from (see SOURCES.txt there;
-                build_tools.py in porthop/ rebuilds them, including the one documented change to afcclient).
+                build_tools.py in porthop/ rebuilds them, including the two documented changes to afcclient).
 windows-tools/  The libimobiledevice source the Windows tools were built from, and the MSYS2 source packages
                 of the Windows libraries bundled unmodified (see SOURCES.txt there; porthop/windows/fetch-tools.py
                 rebuilds them).

@@ -56,7 +56,7 @@ enum MusicLibrary {
         tones.removeAll { known.contains($0.remotePath) }
         let all = songs + tones
         if all.isEmpty && !FileManager.default.fileExists(atPath: db.path) {
-            return ([], "The music library could not be read. Unlock the iPhone and try again.")
+            return ([], "The music library could not be read. Unlock the device and try again.")
         }
         return (all, nil)
     }

@@ -17,16 +17,17 @@ function proLock(feature) {
 
 // MARK: Pro
 
+const PRO_LOOK = { Vault: ['box', '#8a5cd6'], 'Tune-up': ['bolt', '#e07b28'], 'Hops on plug-in': ['swap', '#c99a00'], 'Chat export': ['chats', '#2fae5f'], 'Screen recording': ['record', '#d64545'] };
 function proView() {
-  const body = h('div', { class: 'pad tool-page', style: 'max-width:760px;overflow:auto' }, h('div', { class: 'dim' }, 'Reading…'));
+  const body = h('div', { class: 'pad tool-page', style: 'max-width:980px;overflow:auto' }, h('div', { class: 'dim' }, 'Reading…'));
   const draw = (info) => {
     const keyInput = h('input', { class: 'search', placeholder: 'PORTHOP-…', style: 'flex:1;font-family:monospace' });
     const note = h('div', { class: 'dim', style: 'min-height:18px' });
     body.replaceChildren(
-      h('h1', {}, 'PortHop Pro'), h('div', { class: info.pro ? '' : 'dim', style: info.pro ? 'color:var(--ok, #2e7d32)' : '' }, info.text),
-      h('div', { class: 'card wide' }, ...info.features.map(([t, d]) => h('div', { class: 'pro-feature' }, icon('check'), h('div', {}, h('b', {}, t), h('div', { class: 'dim' }, d)))),
-        h('div', { class: 'dim', style: 'font-size:12.5px;margin-top:8px' }, 'Always free: copying, albums and search, the spyware check, the phone report, and getting your files back out of a vault. Undoing a tune-up never needs Pro.')),
-      info.pro ? null : h('div', { style: 'display:flex;align-items:center;gap:12px' }, h('b', {}, info.price), h('span', { style: 'flex:1' }), h('button', { class: 'btn primary', onclick: () => call('pro:buy') }, 'Buy PortHop Pro…')),
+      pageHead(info.pro ? 'check' : 'star', info.pro ? '#2fae5f' : 'var(--md-primary)', 'PortHop Pro', info.text, info.pro ? null : h('button', { class: 'btn primary', onclick: () => call('pro:buy') }, 'Buy PortHop Pro…')),
+      info.pro ? null : h('b', {}, info.price),
+      h('div', { class: 'ideas' }, info.features.map(([t, d]) => ideaCard(...(PRO_LOOK[t] || ['report', 'var(--md-primary)']), t, d))),
+      h('div', { class: 'dim', style: 'font-size:12.5px' }, 'Always free: copying, albums and search, the spyware check, the phone report, and getting your files back out of a vault. Undoing a tune-up never needs Pro.'),
       h('div', { class: 'card wide' }, h('h3', {}, info.pro ? 'Your licence key' : 'Already have a key?'),
         info.pro ? h('button', { class: 'btn', onclick: async () => draw(await call('pro:remove')) }, 'Remove the key from this computer')
           : h('div', { style: 'display:flex;gap:8px' }, keyInput, h('button', { class: 'btn primary', onclick: async () => {
@@ -52,6 +53,28 @@ function vaultView() {
   const monthName = (t) => (t ? new Date(t * 1000).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : 'Unknown date');
   const loadEntries = async () => { entries = device ? await call('vault:entries', { device, snapshot }) : []; if (!Array.isArray(entries)) entries = []; selected = new Set(); drawItems(); };
   const items = h('div', { class: 'vault-items' });
+  const exported = (r, keys) => {
+    if (!r) return;
+    msg.textContent = r.error || r.failed ? '' : r.text;
+    const from = { device, snapshot, keys, removeLocation };
+    if (r.error || r.failed) stuck('vault', r.error || `${plural(r.failed, 'item')} couldn’t be copied out of the vault.`, { cause: r.error ? undefined : 'saving', needsDevice: false,
+      retry: async () => exported(await call('vault:export', { ...from, folder: r.folder }), keys) });
+  };
+  const verify = async () => {
+    clearSetback('vault');
+    const v = await call('vault:verify'), bad = v.error ? 0 : v.damaged.length + v.missing.length;
+    msg.textContent = v.error || bad ? '' : `Checked ${count(v.checked)} files: all intact.`;
+    if (v.error || bad) stuck('vault', v.error || `${bad} of ${count(v.checked)} files checked are damaged or missing: ${[...v.damaged, ...v.missing].slice(0, 3).join(', ')}`,
+      { cause: bad ? 'vaultDamage' : undefined, label: 'Check Again', needsDevice: false, retry: () => pageActs.vault.verify() });
+  };
+  const backUp = async () => {
+    clearSetback('vault');
+    const s = await call('vault:backup', {});
+    msg.textContent = s.error || s.fatal ? '' : s.line;
+    vaultTrouble(s);
+    refresh();
+  };
+  pageActs.vault = { verify, backUp };
   const drawItems = () => {
     const shown = deletedOnly ? entries.filter((e) => e.deletedOn) : entries;
     const groups = [];
@@ -60,7 +83,7 @@ function vaultView() {
     const exportBtn = h('button', { class: 'btn', disabled: !shown.length, onclick: async () => {
       const keys = selected.size ? [...selected] : shown.map((e) => e.key);
       const r = await call('vault:export', { device, snapshot, keys, removeLocation });
-      if (r) msg.textContent = r.error || r.text;
+      exported(r, keys);
     } }, icon('down'), selected.size ? `Copy ${count(selected.size)} to a folder…` : 'Copy all shown to a folder…');
     items.replaceChildren(h('div', { class: 'vault-bar' }, shownCount,
       snapshot ? null : h('label', { class: 'dim' }, h('input', { type: 'checkbox', checked: deletedOnly, onchange: (e) => { deletedOnly = e.target.checked; drawItems(); } }), ' Deleted on the phone only'),
@@ -84,30 +107,25 @@ function vaultView() {
   const draw = (r) => {
     st = r.status;
     const ready = r.place && r.reachable;
-    const head = h('div', { class: 'tool-head' }, h('div', {}, h('h1', {}, 'Vault'),
-      h('div', { class: 'dim' }, ready ? `${r.root} · ${plural(st.objects, 'file')} · ${bytes(st.bytes)} · ${plural(st.snapshots.length, 'snapshot')}`
-        : r.place ? `Connect the drive with the vault (${r.place}).` : 'Every photo and video from your phones, kept once on your drive, with each day’s version.')),
-      h('div', { class: 'tool-actions' }, h('button', { class: 'btn', onclick: async () => { if (await call('vault:choose')) refresh(); } }, icon('drive'), r.place ? 'Change…' : 'Choose a drive…')));
+    const choose = async () => { if (await call('vault:choose')) refresh(); };
+    const head = pageHead('box', '#8a5cd6', 'Vault', ready ? `${r.root} · ${plural(st.objects, 'file')} · ${bytes(st.bytes)} · ${plural(st.snapshots.length, 'snapshot')}`
+      : r.place || 'Every photo and video from your phones, kept once on your drive, with each day’s version.', r.place ? h('button', { class: 'btn', onclick: choose }, icon('drive'), 'Change…') : null);
     if (!r.place) {
-      body.replaceChildren(head, h('div', { class: 'card wide' }, h('h3', {}, 'How the vault works'),
-        h('div', { class: 'dim' }, 'Choose an external drive. Each backup copies only photos and videos the vault doesn’t have yet; a picture already there from another phone isn’t stored twice. Every backup is kept as a dated snapshot, and photos you delete on the phone stay in the vault, marked as deleted. Originals are kept exactly as they are on the phone, with edited versions and Live Photo videos beside them.')));
+      body.replaceChildren(head, h('div', { class: 'ideas' },
+        ideaCard('album', 'var(--md-primary)', 'Each photo once', 'A backup copies only what the vault doesn’t have yet. The same picture on two phones isn’t stored twice.'),
+        ideaCard('cal', '#e07b28', 'Every day kept', 'Each backup is a dated snapshot, so you can go back to how the library looked on any of them.'),
+        ideaCard('shield', '#2fae5f', 'Deleted isn’t gone', 'Photos you delete on the phone stay in the vault, marked as deleted. Originals, edits and Live Photo videos are kept as they are.')),
+      h('div', { style: 'display:flex;gap:14px;align-items:center;margin-top:8px' }, h('button', { class: 'btn primary', onclick: choose }, icon('drive'), 'Choose a Drive…'),
+        h('span', { class: 'dim' }, 'PortHop makes a “PortHop Vault” folder on it and never formats the drive.')));
       return;
     }
-    if (!ready) { body.replaceChildren(head); return; }
+    if (!ready) { body.replaceChildren(head, emptyPage('drive', '#e07b28', 'The vault’s drive isn’t connected', `Plug in the drive that holds ${r.place}, or choose another place.`, h('button', { class: 'btn', onclick: choose }, 'Choose Another Place…'))); return; }
     const devices = Object.entries(st.devices);
     if (!device || !st.devices[device]) device = (r.device && st.devices[r.device.udid]) ? r.device.udid : (st.snapshots[0] || {}).device || null;
     const actions = h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' },
       r.busy ? h('button', { class: 'btn', onclick: () => call('vault:stop') }, icon('stop'), 'Stop')
-        : h('button', { class: 'btn primary', disabled: !r.pro || !r.device, onclick: async () => {
-          const s = await call('vault:backup', {});
-          msg.textContent = s.error || s.fatal || s.line;
-          refresh();
-        } }, icon('backup'), r.device ? `Back up ${r.device.name} now` : 'Back up now'),
-      h('button', { class: 'btn', disabled: r.busy, title: 'Re-reads 2% of all files plus every file in each phone’s latest snapshot, and reports any that changed', onclick: async () => {
-        const v = await call('vault:verify');
-        const bad = v.error ? 0 : v.damaged.length + v.missing.length;
-        msg.textContent = v.error || (bad ? `${bad} of ${count(v.checked)} files checked are damaged or missing: ${[...v.damaged, ...v.missing].slice(0, 3).join(', ')}` : `Checked ${count(v.checked)} files: all intact.`);
-      } }, icon('check'), 'Check the vault'),
+        : h('button', { class: 'btn primary', disabled: !r.pro || !r.device, onclick: backUp }, icon('backup'), r.device ? `Back up ${r.device.name} now` : 'Back up now'),
+      h('button', { class: 'btn', disabled: r.busy, title: 'Re-reads 2% of all files plus every file in each phone’s latest snapshot, and reports any that changed', onclick: verify }, icon('check'), 'Check the vault'),
       r.device ? h('label', { class: 'dim', style: r.pro ? '' : 'opacity:.5' }, h('input', { type: 'checkbox', checked: r.auto, disabled: !r.pro, onchange: async (e) => { await call('vault:auto', e.target.checked); } }),
         ` Back up ${r.device.name} by itself when plugged in`) : null,
       h('span', { style: 'flex:1' }), h('button', { class: 'btn', onclick: () => call('vault:reveal', null) }, icon('folder'), 'Show in Explorer'));
@@ -118,7 +136,7 @@ function vaultView() {
       ...st.snapshots.filter((s) => s.device === device).map((s) => h('button', { class: 'vault-snap' + (snapshot === s.file ? ' on' : ''), onclick: () => { snapshot = s.file; draw(r); } },
         h('b', {}, new Date(s.takenAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })),
         h('small', { class: 'dim' }, `${count(s.items)} items · ${s.newItems} new${s.errors ? ` · ${s.errors} errors` : ''}`))));
-    body.replaceChildren(head, r.pro ? null : proLock('Backing up into the vault'), actions, msg,
+    body.replaceChildren(head, r.pro ? null : proLock('Backing up into the vault'), actions, setbackSlot('vault'), msg,
       h('div', { class: 'dim', style: 'font-size:12.5px' }, 'Windows drives can’t clone files, so the vault is browsed here rather than in a Browse folder. Files are stored once, named by their content, in the vault’s “objects” folder.'),
       h('div', { class: 'vault-body' }, side, items));
     loadEntries();
@@ -126,6 +144,15 @@ function vaultView() {
   const refresh = async () => draw(await call('vault:status'));
   refresh();
   return viewBox(body);
+}
+
+/// Shows what kept a vault backup from finishing (one started by itself, too).
+function vaultTrouble(s) {
+  if (!s || s.cancelled) return;
+  const again = () => (pageActs.vault ? pageActs.vault.backUp() : call('vault:backup', {}).then(vaultTrouble));
+  if (s.error && /photo library/.test(s.error)) stuck('vault', s.error, { cause: 'locked', label: 'Read the Photos Again', needsDevice: false, retry: () => api.call('refresh') });
+  else if (s.error || s.fatal) stuck('vault', s.error || s.fatal, { retry: again });
+  else if (s.errorCount) stuck('vault', `${plural(s.errorCount, 'item')} didn’t get into the vault. ${s.errors[0]}`, { label: 'Back Those Up Again', retry: again });
 }
 
 // MARK: Tune-up
@@ -141,49 +168,63 @@ function tuneView() {
     h('div', {}, h('b', {}, b == null ? '—' : f(b)), a == null ? null : h('span', { class: 'dim' }, ' → '), a == null ? null : h('b', { style: 'color:var(--ok, #2e7d32)' }, f(a))));
   const tag = (text) => h('span', { class: 'chip' }, text);
   const run = async (fn) => { if (busy) return; busy = true; draw(); try { await fn(); } finally { busy = false; draw(); } };
+  const card = setbackSlot('tune');
   const load = async () => {
+    clearSetback('tune', true);
     const r = await call('tune:load');
-    if (!r || r.error) { msg.textContent = (r && r.error) || 'Tune-up is for Android phones.'; info = null; draw(); return; }
+    if (!r || r.error) {
+      info = null; msg.textContent = r ? '' : 'Tune-up is for Android phones.';
+      if (r) stuck('tune', r.error, { cause: 'adb', loading: true, retry: () => pageActs.tune.load() });
+      return draw();
+    }
     info = r;
     if (r.journal && !journal) { journal = r.journal; before = r.journal.before; after = r.journal.after; }
     if (!ticked) ticked = new Set(r.candidates.filter((c) => c.tickedByDefault).map((c) => c.id));
     draw();
   };
+  const failed = (why, retry, cause, label) => { msg.textContent = ''; stuck('tune', why, { cause, label, retry }); };
+  const measure = (again) => run(async () => {
+    clearSetback('tune');
+    msg.textContent = again ? 'Measuring again…' : 'Measuring: PortHop scrolls the home screen and Settings for about a minute. Don’t touch the phone.';
+    const r = await call('tune:measure');
+    if (r.error) return failed(r.error, () => pageActs.tune.measure(again), /Security settings/.test(r.error) ? 'tapping' : 'adb');
+    if (again && journal) { after = r.measurement; journal = await call('tune:saveAfter', { measurement: after, file: journal.file }) || journal; } else { before = r.measurement; after = null; journal = null; }
+    msg.textContent = 'Measured.';
+  });
+  const apply = (choices) => run(async () => {
+    clearSetback('tune');
+    const r = await call('tune:apply', { choices, before });
+    if (r.error) return failed(r.error, () => pageActs.tune.apply(choices));
+    journal = r.journal;
+    const done = journal.entries.filter((e) => e.state === 'applied').length, refused = journal.entries.filter((e) => e.state === 'failed').length;
+    msg.textContent = `Made ${plural(done, 'change')}${refused ? `; ${refused} the phone refused` : ''}. Measure again to see the difference.`;
+    ticked = null; await load();
+  });
+  const undo = () => run(async () => {
+    clearSetback('tune');
+    const r = await call('tune:undo');
+    if (!r || r.error) return failed((r && r.error) || 'The phone didn’t answer.', () => pageActs.tune.undo(), 'adb');
+    if (r.failed.length) failed(`Undid ${r.reverted}; these didn’t switch back: ${r.failed.join(', ')}.`, () => pageActs.tune.undo(), 'adb', 'Undo the Rest');
+    else msg.textContent = `Undid ${plural(r.reverted, 'change')}: the phone is as it was.`;
+    journal = null; after = null; await load();
+  });
+  pageActs.tune = { load, measure, apply, undo };
   const draw = () => {
-    if (!info) { body.replaceChildren(h('h1', {}, 'Tune-up'), msg); return; }
+    if (!info) { body.replaceChildren(pageHead('bolt', '#e07b28', 'Tune-up', ''), card, msg); return; }
     const avail = (c) => c.status === 'available';
     const chosen = info.candidates.filter((c) => ticked.has(c.id) && avail(c));
     const lowBattery = info.battery == null || info.battery < info.minBattery;
     const actions = h('div', { style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' },
-      h('button', { class: 'btn', disabled: busy, onclick: () => run(async () => {
-        msg.textContent = 'Measuring: PortHop scrolls the home screen and Settings for about a minute. Don’t touch the phone.';
-        const r = await call('tune:measure');
-        if (r.error) msg.textContent = r.error; else { before = r.measurement; after = null; journal = null; msg.textContent = 'Measured.'; }
-      }) }, icon('bolt'), before ? 'Measure again from scratch' : 'Measure'),
-      journal ? h('button', { class: 'btn', disabled: busy, onclick: () => run(async () => {
-        msg.textContent = 'Measuring again…';
-        const r = await call('tune:measure');
-        if (r.error) msg.textContent = r.error; else { after = r.measurement; journal = await call('tune:saveAfter', { measurement: after, file: journal.file }) || journal; msg.textContent = 'Measured.'; }
-      }) }, icon('bolt'), 'Measure after') : null,
+      h('button', { class: 'btn', disabled: busy, onclick: () => measure(false) }, icon('bolt'), before ? 'Measure again from scratch' : 'Measure'),
+      journal ? h('button', { class: 'btn', disabled: busy, onclick: () => measure(true) }, icon('bolt'), 'Measure after') : null,
       h('button', { class: 'btn primary', disabled: busy || !info.pro || !chosen.length || lowBattery, onclick: async () => {
         if (!await confirmBox(`Switch off ${plural(chosen.length, 'item')} on ${state.details.name}?`,
           `Each change is written to the undo journal first. Apps are switched off for your user only; Undo all turns them back on.\n\n${chosen.map((c) => c.item.package || c.item.what).join('\n')}`, 'Switch off')) return;
-        run(async () => {
-          const r = await call('tune:apply', { choices: chosen.map((c) => ({ id: c.id, removeForUser: remove.has(c.id) })), before });
-          if (r.error) { msg.textContent = r.error; return; }
-          journal = r.journal;
-          const done = journal.entries.filter((e) => e.state === 'applied').length, failed = journal.entries.filter((e) => e.state === 'failed').length;
-          msg.textContent = `Made ${plural(done, 'change')}${failed ? `; ${failed} the phone refused` : ''}. Measure again to see the difference.`;
-          ticked = null; await load();
-        });
+        apply(chosen.map((c) => ({ id: c.id, removeForUser: remove.has(c.id) })));
       } }, icon('install'), `Switch off ${count(chosen.length)}…`),
       info.outstanding ? h('button', { class: 'btn', disabled: busy, onclick: async () => {
         if (!await confirmBox(`Undo every tune-up change on ${state.details.name}?`, 'PortHop switches back on everything it switched off and puts the settings back, newest change first.', 'Undo all')) return;
-        run(async () => {
-          const r = await call('tune:undo');
-          msg.textContent = r.failed.length ? `Undid ${r.reverted}; these didn’t switch back: ${r.failed.join(', ')}. Try again with the phone unlocked.` : `Undid ${plural(r.reverted, 'change')}: the phone is as it was.`;
-          journal = null; after = null; await load();
-        });
+        undo();
       } }, icon('back'), `Undo all (${info.outstanding})`) : null);
     const rows = info.profile ? info.candidates.map((c) => h('div', { class: 'tool-row', style: 'align-items:flex-start' },
       h('input', { type: 'checkbox', checked: ticked.has(c.id), disabled: !avail(c), onchange: (e) => { if (e.target.checked) ticked.add(c.id); else ticked.delete(c.id); draw(); } }),
@@ -194,10 +235,9 @@ function tuneView() {
         ticked.has(c.id) && c.item.action === 'disable' ? h('label', { class: 'dim', style: 'font-size:12px' }, h('input', { type: 'checkbox', checked: remove.has(c.id),
           onchange: (e) => { if (e.target.checked) remove.add(c.id); else remove.delete(c.id); } }), ' Remove for this user instead of switching off (undo reinstalls it from the phone)') : null))) : [];
     body.replaceChildren(
-      h('div', { class: 'tool-head' }, h('div', {}, h('h1', {}, 'Tune-up'), h('div', { class: 'dim' }, info.profile ? info.profile.name
-        : `PortHop has no profile for ${info.manufacturer || 'this phone'} yet. Measuring works; switching apps off is for Xiaomi, Redmi and POCO phones for now.`)),
-      h('div', { class: 'tool-actions' }, h('button', { class: 'btn', title: 'Refresh', 'aria-label': 'Refresh', disabled: busy, onclick: () => { ticked = null; load(); } }, icon('refresh')))),
-      info.pro ? null : proLock('Switching apps off'), actions, msg,
+      pageHead('bolt', '#e07b28', 'Tune-up', info.profile ? info.profile.name
+        : `PortHop has no profile for ${info.manufacturer || 'this phone'} yet. Measuring works; switching apps off is for Xiaomi, Redmi and POCO phones for now.`, h('button', { class: 'btn', title: 'Refresh', 'aria-label': 'Refresh', disabled: busy, onclick: () => { ticked = null; load(); } }, icon('refresh'))),
+      info.pro ? null : proLock('Switching apps off'), actions, card, msg,
       lowBattery ? h('div', { class: 'dim', style: 'color:#e65100' }, `Battery at ${info.battery == null ? 'an unknown level' : info.battery + '%'}: charge to ${info.minBattery}% before switching anything off.`) : null,
       h('div', { class: 'tune-stats' }, stat('Late frames, home screen', before && before.launcherJank, after && after.launcherJank, pct),
         stat('Late frames, Settings', before && before.settingsJank, after && after.settingsJank, pct),

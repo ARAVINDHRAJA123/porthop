@@ -37,7 +37,7 @@ const FLUENT_ICONS = { home: 0xE80F, phone: 0xE8EA, photo: 0xE8B9, eye: 0xE890, 
   arrow: 0xE72A, back: 0xE72B, chev: 0xE70D, dots: 0xE712, search: 0xE721, drive: 0xEDA2, lock: 0xE72E, refresh: 0xE72C,
   restart: 0xE777, moon: 0xE708, sun: 0xE706, plus: 0xE710, warn: 0xE7BA, check: 0xE73E, bolt: 0xE945, update: 0xE895, wifi: 0xE701,
   pdf: 0xEA90, mic: 0xE720, contact: 0xE779, event: 0xE787, terminal: 0xE756, backup: 0xE753, shield: 0xEA18, screen: 0xE7F4,
-  record: 0xE7C8, stop: 0xE71A, square: 0xE739, circle: 0xEA3A, bell: 0xEA8F, install: 0xE896, send: 0xE724 };
+  record: 0xE7C8, swap: 0xE8AB, star: 0xE734, eyeoff: 0xED1A, grid: 0xE80A, list: 0xEA37, eject: 0xF847, laptop: 0xE7F8, stop: 0xE71A, square: 0xE739, circle: 0xEA3A, bell: 0xEA8F, install: 0xE896, send: 0xE724 };
 const FLUENT_FONT = (() => {
   try {
     const c = document.createElement('canvas').getContext('2d'), probe = String.fromCodePoint(0xE80F, 0xE8EA, 0xE721);
@@ -74,6 +74,12 @@ function eta(secs) {
 
 function openModal(content) { const m = $('#modal'); m.replaceChildren(content); m.classList.remove('hidden'); return m; }
 function closeModal() { $('#modal').classList.add('hidden'); $('#modal').replaceChildren(); }
+// Escape leaves a dialog the way its own way out does.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || $('#modal').classList.contains('hidden') || document.querySelector('.popover')) return;
+  const out = [...$('#modal').querySelectorAll('.foot button')].find((b) => !b.disabled && /^(Cancel|Close|Done|OK|Later|Not Now)$/.test(b.textContent.trim()));
+  if (out) { e.preventDefault(); out.click(); }
+});
 function confirmBox(title, text, okLabel, danger) {
   return new Promise((resolve) => {
     openModal(h('div', { class: 'sheet' }, h('h2', {}, title), h('p', { class: 'dim' }, text),
@@ -81,15 +87,15 @@ function confirmBox(title, text, okLabel, danger) {
         h('button', { class: 'btn primary' + (danger ? '' : ''), onclick: () => { closeModal(); resolve(true); } }, okLabel))));
   });
 }
-function promptBox(title, text, placeholder, okLabel) {
+function promptBox(title, text, placeholder, okLabel, value = '') {
   return new Promise((resolve) => {
-    const input = h('input', { type: 'text', placeholder, style: 'width:100%' });
+    const input = h('input', { type: 'text', placeholder, value, style: 'width:100%' });
     const done = (v) => { closeModal(); resolve(v); };
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && input.value.trim()) done(input.value.trim()); if (e.key === 'Escape') done(null); });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && input.value.trim()) done(input.value.trim()); });
     openModal(h('div', { class: 'sheet' }, h('h2', {}, title), h('p', { class: 'dim' }, text), input,
       h('div', { class: 'foot' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Cancel'),
         h('button', { class: 'btn primary', onclick: () => input.value.trim() && done(input.value.trim()) }, okLabel))));
-    input.focus();
+    input.focus(); input.select();
   });
 }
 
@@ -133,7 +139,7 @@ class VTable {
     for (let i = first; i < last; i++) {
       const row = this.rows[i], key = this.rowKey(row);
       const tr = h('div', { class: 'tr' + (i % 2 ? ' alt' : '') + (this.selected.has(key) ? ' sel' : ''), style: `top:${i * 30}px` },
-        this.columns.map((c) => h('div', { class: 'td ' + (c.cls || ''), style: c.flex ? 'flex:1;min-width:120px' : `width:${c.width}px;flex:none`, title: c.tip ? c.cell(row) : null }, c.cell(row))));
+        this.columns.map((c) => h('div', { class: 'td ' + (c.cls || ''), style: c.flex ? 'flex:1;min-width:120px' : `width:${c.width}px;flex:none`, title: c.tip ? (c.tipText || c.cell)(row) : null }, c.cell(row))));
       tr.addEventListener('click', (e) => this.click(i, key, e));
       tr.addEventListener('dblclick', () => this.onOpen && this.onOpen(row));
       frag.push(tr);

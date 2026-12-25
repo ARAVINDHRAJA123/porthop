@@ -14,7 +14,18 @@ enum Appearance {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    @MainActor static weak var manager: DeviceManager?
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            guard let m = Self.manager, m.underway != nil else { return .terminateNow }
+            guard m.mayQuit() else { return .terminateCancel }
+            m.wrapUp { sender.reply(toApplicationShouldTerminate: true) }
+            return .terminateLater
+        }
+    }
 }
 
 @main
@@ -36,10 +47,19 @@ struct AlbumExtractorApp: App {
             RootView()
         }
         .windowToolbarStyle(.unified(showsTitle: false))
-        .defaultSize(width: 1180, height: 760)
+        .defaultSize(width: 1280, height: 820)
         .commands {
             CommandGroup(replacing: .newItem) {}
-            CommandGroup(after: .toolbar) { TransitionToggle() }
+            CommandGroup(after: .toolbar) {
+                Button("Refresh") { AppDelegate.manager?.refreshPage() }.keyboardShortcut("r", modifiers: .command)
+                TransitionToggle()
+            }
+            CommandGroup(replacing: .help) {
+                Button("Help with USB and Trust") { NSWorkspace.shared.open(Licence.faqURL) }
+                Button("PortHop on GitHub") { NSWorkspace.shared.open(URL(string: "https://github.com/\(Updates.repo)")!) }
+                Divider()
+                Button("Copy Diagnostics") { AppDelegate.manager?.copyDiagnostics() }
+            }
         }
     }
 }

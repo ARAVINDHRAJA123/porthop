@@ -228,6 +228,24 @@
     }
   },
   {
+    "text": "i want to sell my phone",
+    "expect": {
+      "route": "nav_wipe"
+    }
+  },
+  {
+    "text": "is it safe to wipe",
+    "expect": {
+      "route": "nav_wipe"
+    }
+  },
+  {
+    "text": "what to do before factory reset",
+    "expect": {
+      "route": "nav_wipe"
+    }
+  },
+  {
     "text": "check my phone for spyware",
     "expect": {
       "route": "nav_check"

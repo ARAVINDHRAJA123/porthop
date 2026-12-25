@@ -20,11 +20,14 @@ For Android: on the phone turn on USB debugging (Settings > About phone > tap Bu
 The main screen, Shores, shows your phone's photo groups on the left and places to copy them on the right (Pictures, each drive, folders used before). Drag a group across, or click a place and pick a group. Click a group to filter it, pick months on its timeline and copy just some items. Type a request into Ask PortHop at the top (Ctrl+K), such as "hidden videos from 2024 to my D drive".
 
 
-- iPhone and iPad: every album including Hidden, and People named in the Photos app; sort by size, name, date and more, filters and search, export all or selected items to a folder or an external drive. Exporting again into the same folder skips what is already there. Nothing is ever overwritten and nothing on the device is changed.
+- iPhone and iPad: every album including Hidden, and People named in the Photos app; sort by size, name, date, video length and more, filters and search, export all or selected items to a folder or an external drive. Exporting again into the same folder skips what is already there. Nothing is ever overwritten and nothing on the device is changed.
 - Copy options: edited versions, HEIC to JPEG (with Microsoft's free HEIF Image Extensions), folder and file-name patterns, remove location from the copies (no re-encoding), and a copy report (CSV) of what was and wasn't copied.
+- When a copy, backup, install or download doesn't get through, PortHop shows numbered steps and a button to try again or carry on with what is left; it waits until the same device is back. A drive that was pulled out or is full is named as such, and the rest can go to another folder.
+- Before copying, the sheet says how many items are in the folder already and how many are new. *Not Copied Yet* shows only what isn't on this PC or a connected drive. *See What Was Copied* opens the last summary again, where *Undo This Copy…* moves just those files to the Recycle Bin and *Eject* says when a drive is safe to unplug.
+- Closing the window while something is running asks first; the taskbar shows how far it is.
 - Saved hops, which can run by themselves whenever that phone is plugged in and post a Windows notification when done.
 - If Apple's iPhone driver isn't running, the start screen says so and opens the Apple Devices page in the Microsoft Store.
-- Send files into apps that share a folder (video players, readers), make folders, copy their files back.
+- Send files into apps that share a folder (video players, readers), make folders, copy their files back; search a folder, open a file to look at it, and carry on a transfer you stopped.
 - Backups: a standard full device backup into a folder or drive of your choice, and Restore to put one back onto a device (asks for a typed confirmation first; not yet verified on a real device).
 - Backups can run by themselves once a day when the phone is plugged in.
 - From your backup: Messages, WhatsApp, Contacts, Notes (full text), Calendar, Call Log, Safari, Photos & Videos, Voice Memos, and every file in the backup. Works with password-protected backups; the password is never saved. Each list saves as a spreadsheet (CSV) file; contacts also as vCard, calendars as .ics, chats as web pages or PDF.
@@ -39,6 +42,7 @@ The main screen, Shores, shows your phone's photo groups on the left and places 
 
 - Vault (device menu or ⋯ ▸ Vault…): every photo and video from iPhones and Android phones on an external drive, each file stored once (named by its SHA-256), every backup a dated snapshot, photos deleted on the phone kept and marked. Windows drives can't clone files, so the vault is browsed in PortHop itself; *Check the vault* re-reads files and reports damage; copy any stretch back out to a folder. The same layout as the Mac app writes, so one drive works with both.
 - Android tune-up (device menu): measures late frames, memory and running programs, switches off ad and extra apps from a brand profile (Xiaomi, Redmi and POCO for now) for the phone's user only, writes every change to an undo journal first, measures again, and *Undo all* puts everything back.
+- Safe to Wipe (Wipe Check in the pane, free): before selling or resetting a phone, lists the apps whose codes, chats, wallets or bank registrations would be lost, with the steps to move each to an iPhone or an Android phone, then shows what the new phone is still missing. It never erases a phone.
 - PortHop Pro (⋯ ▸ PortHop Pro…): the vault backups, switching apps off, hops on plug-in, chat export, screen recording and copy reports. ₹999 in India or US$19 elsewhere, once, with a year of updates; keys are checked offline. Restoring from a vault, measuring and undoing a tune-up stay free. *Copy diagnostics* (⋯ menu) copies the version, Windows, the phone's model and the last problem for a support message, with nothing personal.
 - Command line: `porthop.cmd vault <drive>`, `vault status | verify | export`, and `porthop.cmd licence [key]`.
 
@@ -46,7 +50,7 @@ Nothing on Windows has been tried on a real PC yet: see "Not tested yet" in the 
 
 ## Not included
 
-WhatsApp transfer between phones, photo thumbnails grid.
+WhatsApp transfer between phones.
 
 ## Known unknowns on Windows
 

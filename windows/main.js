@@ -14,6 +14,8 @@ const bk = require('./core/backup');
 const makePhoneTools = require('./tools-main');
 let proTools = null;     // PortHop Pro, the Vault and the Android tune-up (pro-main.js)
 const isPro = () => !!(proTools && proTools.isPro());
+let wipeTools = null;    // Safe to Wipe (wipe-main.js)
+let care = null;         // quitting, finish notices, undo, what is copied already (care-main.js)
 let phoneTools = null;   // spyware check, apps, music, screen, Android hops, Wi-Fi backups, update installs (tools-main.js)
 
 // Test switches: PORTHOP_<name>, or PAE_<name> as versions before 2.1 called them.
@@ -34,13 +36,15 @@ const jobs = { export: null, transfer: null, backup: null, vault: null };
 let backupPassword = null;
 let blocker = null;
 // Keeps the computer from sleeping while a copy, backup or restore runs.
-function startJob(kind) {
+function startJob(kind, what = kind) {
   const job = jobs[kind] = new Job();
+  job.what = what;
   if (blocker == null) blocker = powerSaveBlocker.start('prevent-app-suspension');
   return job;
 }
 function endJob(kind) {
   jobs[kind] = null;
+  if (care) care.jobEnded(kind);
   if (!Object.values(jobs).some(Boolean) && blocker != null) { powerSaveBlocker.stop(blocker); blocker = null; }
 }
 const browser = { app: null, root: '/', path: '/', entries: [] };
@@ -53,6 +57,8 @@ const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 let settings = {};
 function loadSettings() { try { settings = JSON.parse(fs.readFileSync(settingsFile(), 'utf8')); } catch { settings = {}; } }
 function saveSettings() { try { fs.mkdirSync(path.dirname(settingsFile()), { recursive: true }); fs.writeFileSync(settingsFile(), JSON.stringify(settings)); } catch {} }
+/// The backups in the folder, with the connected device's own newest one marked: another device's is never shown as this one's.
+const backupList = () => { const all = bk.existing(backupFolder()), mine = bk.latest(all, S.device && S.device.udid); return all.map((b) => ({ ...b, mine: b === mine })); };
 const backupFolder = () => (TEST && env.PORTHOP_BACKUP_DIR) || settings.backupFolder || path.join(app.getPath('documents'), 'Phone Backups');
 
 // MARK: connection
@@ -80,11 +86,12 @@ function snapshot() {
     lastHop: settings.lastHop || '', exportDest: S.exportDest || null, update: S.update || null, appleDriverMissing: !!S.appleDriverMissing, androidAlbums: isAndroid() ? (S.androidAlbums || []).slice(0, 12) : [],
     peer: (() => { const p = phoneTools && S.device && !isAndroid() ? phoneTools.peer() : null; return p ? { udid: p.udid, name: S.names[p.udid] || 'Android phone' } : null; })(),
     androidCopied: isAndroid() ? (S.androidCopied || []).length : 0, wifiBackup: !!settings.wifiBackup,
+    copiedCount: S.copied ? S.copied.size : 0, copiedVersion: S.copiedVersion || 0,
     canInstallUpdate: !!(phoneTools && phoneTools.canInstallUpdate()), pro: isPro(), noPhotos: !!(S.noPhotos && S.device && !isAndroid()),
   };
 }
 function push() { if (win && !win.isDestroyed()) win.webContents.send('state', snapshot()); }
-function send(channel, payload) { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); }
+function send(channel, payload) { if (care) care.sent(channel, payload); if (win && !win.isDestroyed()) win.webContents.send(channel, payload); }
 
 function reset(phase, message = '') { S.androidAlbums = []; S.androidCopied = [];
   S.device = null; S.details = null; S.smart = []; S.user = []; S.people = []; S.warnings = []; S.apps = [];
@@ -104,9 +111,16 @@ function appleServiceRunning() {
 async function allDevices() { return [...await ios.findDevices(tools, { wifi: !!settings.includeWiFi }), ...await android.findDevices(tools)]; }
 const label = (d) => (d.kind === 'android' ? android.name(d, tools) : ios.name(d, tools));
 
+let reading = null;   // the library being read, so starting over can stop it
 async function connect(silent) {
+  if (S.busy && !silent && reading) {
+    reading.cancel();
+    for (let i = 0; i < 40 && S.busy; i++) await new Promise((r) => setTimeout(r, 100));
+  }
   if (S.busy || working()) return;
   S.busy = true;
+  // A device that is already open is read again behind its pages: they stay up, and only what changed on it changes.
+  const open = silent && S.phase === 'ready' && S.device ? S.device.udid : null;
   try {
     if (!silent) { S.phase = 'searching'; push(); }
     tools = locateTools(process.resourcesPath, TEST);
@@ -118,8 +132,10 @@ async function connect(silent) {
     S.appleDriverMissing = !device && WIN && tools.hasApple ? !(await appleServiceRunning()) : false;
     if (!device) return reset('noDevice');
     if (found.length > 1) for (const d of found) S.names[d.udid] = await label(d);
+    const quiet = device.udid === open;
     if (device.kind === 'android') {
       const info = device.unauthorized ? null : await android.details(device, tools);
+      if (!info && quiet) return;   // unplugged or asleep: the regular check notices
       if (!info) return reset('needsTrust', device.unauthorized ? 'Unlock the Android device and tap Allow on the “Allow USB debugging?” message.'
         : 'The Android device is connected but did not answer. Unlock it and keep it plugged in.');
       S.device = device; S.details = info; S.names[device.udid] = info.name;
@@ -129,12 +145,17 @@ async function connect(silent) {
       return;
     }
     const info = await ios.details(device, tools);
+    if (!info && quiet) return;
     if (!info) return reset('needsTrust', 'Unlock your iPhone or iPad and tap Trust when it asks.'
       + (WIN ? ' If it never asks, install “Apple Devices” from the Microsoft Store, which provides the iPhone driver.' : ''));
-    S.details = info; S.phase = 'loading'; S.message = `Reading the photo library from ${info.name}…`; push();
+    S.details = info;
+    if (!quiet) { S.phase = 'loading'; S.message = `Reading the photo library from ${info.name}…`; push(); }
     const dir = path.join(tempRoot, 'catalog');
     fs.rmSync(dir, { recursive: true, force: true });
-    const db = await ios.fetchCatalog(device, tools, dir);
+    const job = reading = new Job();
+    let db;
+    try { db = await ios.fetchCatalog(device, tools, dir, job); } finally { reading = null; }
+    if (job.cancelled) return;
     // The device trusts this computer but its photo library can't be read (locked, busy, or a new format): everything that
     // doesn't need the library still works, so a device with a broken screen can still be backed up.
     const withoutPhotos = (why) => {
@@ -143,8 +164,9 @@ async function connect(silent) {
       S.restartingSince = 0; S.phase = 'ready'; push();
       ios.apps(device, tools).then((list) => { if (S.device === device) { S.apps = list; push(); } });
     };
+    if (!db && quiet) return push();   // what was read before still stands
     if (!db) return withoutPhotos(`${info.name}'s photo library couldn't be read (it may be locked). Backups, device details and files still work; unlock it and choose Refresh for photos.`);
-    S.message = 'Organising albums…'; push();
+    if (!quiet) { S.message = 'Organising albums…'; push(); }
     let cat = loadCatalog(db);
     if (cat.error) {
       // A journal caught half-written while the phone was busy can make the copy unreadable: read it without the journal.
@@ -153,6 +175,7 @@ async function connect(silent) {
       if (!retry.error) cat = { ...retry, warnings: [...retry.warnings, 'The last few minutes of changes on the phone could not be read. Choose Refresh to read them.'] };
     }
     fs.rmSync(dir, { recursive: true, force: true });
+    if (cat.error && quiet) return push();
     if (cat.error) {
       return withoutPhotos(cat.error === 'unreadable' ? 'The photo database was copied but could not be opened. Backups, device details and files still work; choose Refresh with the device unlocked for photos.'
         : `${info.osName} ${info.osVersion} stores its photo library in a format PortHop doesn't understand yet (${cat.why}) Backups, device details and files still work.`);
@@ -161,12 +184,14 @@ async function connect(silent) {
     S.device = device; S.names[device.udid] = info.name;
     S.smart = cat.smart; S.user = cat.user; S.people = cat.people || []; S.warnings = cat.warnings;
     S.restartingSince = 0; S.phase = 'ready'; push();
+    care.refreshCopied().catch((e) => console.error('copied', e));
     ios.apps(device, tools).then((list) => { if (S.device === device) { S.apps = list; push(); } });
   } finally { S.busy = false; }
 }
 
 let polling = false;
 async function poll() {
+  if (S.phase === 'ready') care.watchDrives().catch(() => {});
   // A slow device check must finish before the next one starts, or checks pile up.
   if (polling || S.busy || working()) return;
   polling = true;
@@ -192,7 +217,8 @@ async function poll() {
 function rowsFor(q) {
   const a = album(q.album);
   if (!a) return [];
-  return view(a.assets, q);
+  const rows = view(a.assets, q);
+  return q.onlyNew ? rows.filter((x) => !S.copied.has(x.id)) : rows;
 }
 const kindText = (a) => (a.isVideo ? 'Video' : a.isLivePhoto ? 'Live Photo' : a.isScreenshot ? 'Screenshot' : 'Photo');
 function duration(s) {
@@ -246,7 +272,7 @@ const handlers = {
     const rows = list.map((a) => {
       total += Math.max(0, a.fileSize); if (a.isVideo) videos++;
       return [a.id, a.filename, a.isVideo && a.duration > 0 ? `${kindText(a)} · ${duration(a.duration)}` : kindText(a), a.fileSize,
-        a.width > 0 && a.height > 0 ? `${a.width} × ${a.height}` : '—', a.dateText, a.originalFilename, a.directory, a.isFavorite ? 1 : 0, a.isVideo ? 1 : 0];
+        a.width > 0 && a.height > 0 ? `${a.width} × ${a.height}` : '—', a.dateText, a.originalFilename, a.directory, a.isFavorite ? 1 : 0, a.isVideo ? 1 : 0, a.isVideo && a.duration > 0 ? duration(a.duration) : '', S.copied.has(a.id) ? 1 : 0];
     });
     return { rows, bytes: total, videos };
   },
@@ -298,7 +324,7 @@ const handlers = {
   notify: ({ title, body }) => { if (Notification.isSupported()) new Notification({ title: String(title), body: String(body || '') }).show(); },
   'presets:delete': (id) => { settings.presets = (settings.presets || []).filter((x) => x.id !== id); saveSettings(); },
 
-  'export:start': async ({ query, ids, dest, options }) => {
+  'export:start': async ({ query, ids, dest, options, quiet }) => {
     if (working() || !S.device || isAndroid()) return null;
     options = { ...options, deviceName: S.details ? S.details.name : '' };
     if (!isPro()) options.saveReport = false;   // copy reports are part of PortHop Pro
@@ -316,8 +342,13 @@ const handlers = {
         settings.lastHop = `${summary.copied.toLocaleString()} item${summary.copied === 1 ? '' : 's'} to ${path.basename(dest)} · ${new Date().toLocaleString()}`;
         saveSettings();
       }
-      return summary;
-    } finally { endJob('export'); S.exportDest = null; push(); }
+      const clean = !summary.failures.length && !summary.notAttempted && !summary.fatalError && !summary.liveMissed;
+      if (!quiet && !summary.cancelled) {
+        care.finished(clean ? `Copied ${summary.copied.toLocaleString()} item${summary.copied === 1 ? '' : 's'}` : 'The copy needs a look',
+          clean ? `To ${path.basename(dest)}. Everything arrived.` : `${(summary.copied + summary.skipped).toLocaleString()} of ${summary.total.toLocaleString()} items are copied. Open PortHop to see the rest.`);
+      }
+      return care.noteCopy(summary, dest);
+    } finally { endJob('export'); S.exportDest = null; push(); care.refreshCopied().catch(() => {}); }
   },
   'export:stop': () => { if (jobs.export) jobs.export.cancel(); },
 
@@ -329,28 +360,31 @@ const handlers = {
     // An app's shared area is a "Documents" folder inside its container; start there.
     if (browser.app && entries.some((e) => e.isDirectory && e.name === 'Documents')) { browser.root = '/Documents'; entries = await listDir(browser.root); }
     browser.path = browser.root; browser.entries = entries;
-    return { root: browser.root, path: browser.path, entries, canAdd: !!browser.app || isAndroid() };
+    return { root: browser.root, path: browser.path, entries, silent: !entries.length && !(await answers()), canAdd: !!browser.app || isAndroid() };
   },
   'files:list': async (p) => {
     if (!S.device) return null;
     browser.entries = await listDir(p); browser.path = p;
-    return { root: browser.root, path: p, entries: browser.entries, canAdd: !!browser.app || isAndroid() };
+    return { root: browser.root, path: p, entries: browser.entries, silent: !browser.entries.length && !(await answers()), canAdd: !!browser.app || isAndroid() };
   },
-  'files:upload': async (paths) => {
+  // `into`: the folder a second try was meant for, when another one is open now.
+  'files:upload': async ({ paths, into }) => {
     if (working() || !S.device || !(browser.app || isAndroid()) || !paths.length) return null;
-    const job = startJob('transfer'), dir = browser.path, existing = new Set(browser.entries.map((e) => e.name));
-    let added = 0;
+    const job = startJob('transfer'), dir = into || browser.path, existing = new Set((dir === browser.path ? browser.entries : await listDir(dir)).map((e) => e.name));
+    let added = 0, left = [];
+    const failed = [];
     try {
-      for (let i = 0; i < paths.length && !job.cancelled; i++) {
+      for (let i = 0; i < paths.length; i++) {
+        if (job.cancelled) { left = paths.slice(i); break; }
         send('files:progress', `Adding ${i + 1} of ${paths.length}: ${path.basename(paths[i])}`);
         const ok = isAndroid() ? await android.push(paths[i], dir, existing, S.device, tools, job) : await ios.put(paths[i], dir, existing, browser.app, S.device, tools, job);
-        if (ok) added++;
+        if (ok) added++; else if (job.cancelled) { left = paths.slice(i); break; } else failed.push(paths[i]);
       }
-      browser.entries = await listDir(dir);
-      return { added, total: paths.length, cancelled: job.cancelled, entries: browser.entries };
+      browser.entries = await listDir(browser.path);
+      return { added, total: paths.length, cancelled: job.cancelled, entries: browser.entries, failed, left, dir };
     } finally { endJob('transfer'); }
   },
-  'files:download': ({ paths, folder }) => download(browser.entries.filter((e) => paths.includes(e.path)), folder),
+  'files:download': ({ entries, folder, app: from }) => download(entries, folder, from),
   'folders:copy': ({ paths, folder }) => {
     rememberDestination(folder);
     return download(paths.map((p) => ({ name: path.posix.basename(p), path: p, isDirectory: true, size: 0 })), folder);
@@ -358,6 +392,34 @@ const handlers = {
   'album:months': (id) => months(id),
   destinations: () => destinations(),
   'dest:remember': (p) => { rememberDestination(p); return destinations(); },
+  // Relay: the drive's newest top-level folders, and ejecting it.
+  'drive:folders': (root) => {
+    if (!driveCache.list.some((d) => d.path === root)) return [];
+    const skip = /^(\$RECYCLE\.BIN|System Volume Information|RECYCLER|Recovery|lost\+found|Backups\.backupdb)$/i;
+    let names = [];
+    try { names = fs.readdirSync(root, { withFileTypes: true }); } catch { return []; }
+    return names.filter((e) => e.isDirectory() && !e.name.startsWith('.') && !skip.test(e.name)).map((e) => {
+      const p = path.join(root, e.name);
+      let items = 0, modified = 0;
+      try { items = fs.readdirSync(p).filter((n) => !n.startsWith('.')).length; modified = fs.statSync(p).mtimeMs; } catch {}
+      return { name: e.name, path: p, items, modified };
+    }).sort((x, y) => y.modified - x.modified).slice(0, 5);
+  },
+  'drive:eject': async (root) => {
+    if (working()) return 'A copy or backup is still running. Wait for it to finish, then eject.';
+    if (!driveCache.list.length) driveCache = { at: Date.now(), list: await drives() };
+    if (!driveCache.list.some((d) => d.path === root)) return 'That drive is no longer connected.';
+    if (WIN) {
+      const letter = root.replace(/\\$/, '');
+      if (!/^[A-Z]:$/i.test(letter)) return 'That drive could not be ejected.';
+      await run('powershell.exe', ['-NoProfile', '-Command', `(New-Object -ComObject Shell.Application).Namespace(17).ParseName('${letter}').InvokeVerb('Eject')`], { timeout: 20 });
+      await new Promise((r) => setTimeout(r, 1500));
+    } else {
+      await run('diskutil', ['eject', root], { timeout: 30 });
+    }
+    driveCache = { at: Date.now(), list: await drives() };
+    return driveCache.list.some((d) => d.path === root) ? 'It could not be ejected. Close anything using it (a File Explorer window, an open file) and try again.' : null;
+  },
   'files:mkdir': async (name) => {
     const clean = String(name).trim().replace(/[\\/]/g, '-');
     if (!S.device || !clean || !(browser.app || isAndroid())) return null;
@@ -375,7 +437,7 @@ const handlers = {
     return ok;
   },
 
-  'backup:list': () => bk.existing(backupFolder()),
+  'backup:list': () => backupList(),
   // "Back up when plugged in, once a day": off until turned on. Due when this device has no backup from the last 20 hours.
   'backup:auto': (v) => { if (typeof v === 'boolean') { settings.autoBackup = v; saveSettings(); } return !!settings.autoBackup; },
   'backup:autoDue': () => {
@@ -384,16 +446,18 @@ const handlers = {
     const latest = Math.max(0, ...mine.map((b) => new Date(b.date).getTime()));
     return Date.now() - latest > 20 * 3600 * 1000;
   },
-  'backup:folder': (p) => { settings.backupFolder = p; saveSettings(); push(); return bk.existing(p); },
-  'backup:start': async () => {
+  'backup:folder': (p) => { settings.backupFolder = p; saveSettings(); push(); return backupList(); },
+  'backup:start': async ({ automatic } = {}) => {
     if (working()) return 'Another copy or backup is still running. Wait for it to finish, then try again.';
     if (!S.device || isAndroid()) return 'Connect an iPhone or iPad first.';
     const job = startJob('backup');
     let last = 0;
     try {
-      return await bk.runBackup(S.device, tools, backupFolder(), job, (percent, phase) => {
+      const problem = await bk.runBackup(S.device, tools, backupFolder(), job, (percent, phase) => {
         const now = Date.now(); if (now - last > 250 || percent == null) { last = now; send('backup:progress', { percent, phase }); }
       }, { onWaiting: (waiting) => send('backup:waiting', waiting) });
+      if (!automatic && !job.cancelled) care.finished(problem ? 'The backup didn’t finish' : 'Backup complete', problem || `${S.details ? S.details.name : 'The device'} is backed up.`);
+      return problem;
     } finally { endJob('backup'); }
   },
   // Whether backups carry passwords, Wi-Fi and Health (backup encryption).
@@ -419,13 +483,14 @@ const handlers = {
     if (working() || !S.device || isAndroid()) return 'Connect an iPhone or iPad first.';
     const entry = bk.existing(backupFolder()).find((b) => b.path === folder);
     if (!entry) return 'That backup is no longer in the folder.';
-    const job = startJob('backup');
+    const job = startJob('backup', 'restore');
     let last = 0;
     try {
       const problem = await bk.runRestore(entry, S.device, tools, password || null, job, (percent, phase) => {
         const now = Date.now(); if (now - last > 250) { last = now; send('backup:progress', { percent, phase }); }
       });
       if (problem === null) { S.restartingSince = Date.now(); S.restartingName = S.details ? S.details.name : ''; }
+      if (!job.cancelled) care.finished(problem ? 'The restore didn’t finish' : 'Restore complete', problem || `The ${S.details ? S.details.kindWord : 'device'} is restarting.`);
       return problem;
     } finally { endJob('backup'); }
   },
@@ -434,7 +499,7 @@ const handlers = {
   'data:open': async ({ kind, password }) => {
     if (password) data.password = password;
     const list = bk.existing(backupFolder());
-    const entry = list[0];
+    const entry = bk.latest(list, S.device && S.device.udid) || list[0];
     if (!entry) return { note: 'There is no backup yet. Make one on the Backups screen, then come back here.', groups: [] };
     const source = `From the ${entry.encrypted ? 'encrypted ' : ''}backup of ${entry.deviceName}` + (entry.date ? ` made ${new Date(entry.date).toLocaleString()}` : '');
     if (!data.reader || data.reader.folder !== entry.path) {
@@ -594,8 +659,9 @@ const handlers = {
     if (fs.existsSync(p)) shell.openPath(p);
   },
   github: () => shell.openExternal('https://github.com/ARAVINDHRAJA123/porthop'),
-  // Only the two help pages the spyware check points to.
-  'open:link': (url) => { if (['https://securitylab.amnesty.org/get-help/', 'https://www.accessnow.org/help/'].includes(url)) shell.openExternal(url); },
+  releases: () => shell.openExternal('https://github.com/ARAVINDHRAJA123/porthop/releases/latest'),
+  // Only the two help pages the spyware check points to, and the official pages Safe to Wipe lists.
+  'open:link': (url) => { if (['https://securitylab.amnesty.org/get-help/', 'https://www.accessnow.org/help/'].includes(url) || (wipeTools && wipeTools.links.has(url))) shell.openExternal(url); },
   // The Apple Devices app in the Microsoft Store, which installs Apple's iPhone driver.
   store: () => shell.openExternal('ms-windows-store://pdp/?productid=9NP83LWLPZ9K'),
 
@@ -625,27 +691,34 @@ const handlers = {
   },
 };
 
+/// Whether the device still answers: tells an empty folder from one that couldn't be read.
+async function answers() { return isAndroid() ? String(await android.shell('echo ok', S.device, tools, 15) || '').includes('ok') : ios.isConnected(S.device, tools); }
+function writable(folder) { try { fs.accessSync(folder, fs.constants.W_OK); return true; } catch { return false; } }
 function listDir(p) { return isAndroid() ? android.list(p, S.device, tools) : ios.list(p, browser.app, S.device, tools); }
 
 // Device → computer for files and folders, never overwriting.
-async function download(chosen, folder) {
+async function download(chosen, folder, from = browser.app) {
   if (working() || !S.device || !chosen.length) return null;
   try { fs.mkdirSync(folder, { recursive: true }); } catch {}
-  const job = startJob('transfer'), saved = [], reserved = new Set(), pairs = [];
+  const job = startJob('transfer'), saved = [], failed = [], reserved = new Set(), pairs = [];
+  let left = [];
   try {
-    for (let i = 0; i < chosen.length && !job.cancelled; i++) {
+    for (let i = 0; i < chosen.length; i++) {
+      if (job.cancelled) { left = chosen.slice(i); break; }
       const e = chosen[i];
       send('files:progress', `Copying ${i + 1} of ${chosen.length}: ${e.name}`);
       const dest = uniquePath(path.join(folder, e.name.replace(/[\\/:*?"<>|]/g, '-')), reserved);
       reserved.add(dest);
-      const ok = isAndroid() ? await android.pull(e, dest, S.device, tools, job) : await ios.pull(e, dest, browser.app, S.device, tools, job);
+      const ok = isAndroid() ? await android.pull(e, dest, S.device, tools, job) : await ios.pull(e, dest, from, S.device, tools, job);
       if (ok && !job.cancelled) { saved.push(dest); if (isAndroid() && e.isDirectory) pairs.push({ remote: e.path, local: dest }); }
-      else if (!e.isDirectory) fs.rmSync(dest, { force: true });
+      else if (job.cancelled && !e.isDirectory) { fs.rmSync(dest, { force: true }); left = chosen.slice(i); break; }
+      else { if (!e.isDirectory) fs.rmSync(dest, { force: true }); failed.push(e); }
     }
     S.androidCopied = pairs;
     if (saved.length) shell.showItemInFolder(saved[0]);
-    return { saved: saved.length, total: chosen.length, cancelled: job.cancelled };
-  } finally { endJob('transfer'); }
+    const full = freeSpace(folder), need = failed.reduce((n, e) => Math.max(n, e.size || 0), 0);
+    return { saved: saved.length, total: chosen.length, cancelled: job.cancelled, failed, left, cause: !failed.length ? null : full != null && full < need + 1e6 ? 'space' : !writable(folder) ? 'saving' : null };
+  } finally { endJob('transfer'); push(); }
 }
 
 // Months of a group, oldest to newest including empty ones, for the timeline strip. ts is in the catalog's own units.
@@ -703,8 +776,9 @@ function rememberDestination(p) {
 const MICA = WIN && Number((process.getSystemVersion() || '0.0.0').split('.')[2] || 0) >= 22621;
 
 function createWindow() {
+  const room = require('electron').screen.getPrimaryDisplay().workAreaSize; // never larger than a small laptop's screen
   win = new BrowserWindow({
-    width: 1200, height: 780, minWidth: 940, minHeight: 600, title: 'PortHop',
+    width: Math.min(1200, room.width), height: Math.min(780, room.height), minWidth: 940, minHeight: 600, title: 'PortHop',
     backgroundColor: MICA ? '#00000000' : (nativeTheme.shouldUseDarkColors ? '#202020' : '#f3f3f3'),
     ...(MICA ? { backgroundMaterial: 'mica' } : {}),
     autoHideMenuBar: true, show: false,
@@ -713,6 +787,8 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
+  win.on('close', (e) => care.closing(e));
+  win.on('focus', () => { win.flashFrame(false); care.lookAgain(); });
   // The user's Windows accent colour, and Mica, for the page (renderer/fluent.css).
   win.webContents.on('did-finish-load', () => {
     let css = '';
@@ -733,12 +809,17 @@ app.whenReady().then(() => {
   nativeTheme.themeSource = (TEST && env.PORTHOP_APPEARANCE) || settings.appearance || 'system';
   bk.purgeTemp();
   if (WIN) { Menu.setApplicationMenu(null); app.setAppUserModelId('io.github.aravindhraja123.porthop'); }   // the ID lets notifications show
+  care = require('./care-main')({ S, send, push, jobs, startJob, endJob, working, isAndroid, backupFolder, tempRoot, rowsFor, albums, saveSettings, destinations, backups: backupList,
+    drivesChanged: () => { driveCache.at = 0; }, settings: () => settings, tools: () => tools, win: () => win });
+  Object.assign(handlers, care.handlers);
   proTools = require('./pro-main')({ S, send, push, startJob, endJob, working, isAndroid, jobs, tempRoot, saveSettings,
     tools: () => tools, settings: () => settings, win: () => win, test: TEST });
   Object.assign(handlers, proTools.handlers);
-  phoneTools = makePhoneTools({ S, send, push, startJob, endJob, working, isAndroid, backupFolder, tempRoot, jobs, rowsFor, saveSettings, isPro, tuneReport: () => proTools.tuneReport(),
+  phoneTools = makePhoneTools({ S, send, push, refresh: () => connect(true), startJob, endJob, working, isAndroid, backupFolder, tempRoot, jobs, rowsFor, saveSettings, isPro, tuneReport: () => proTools.tuneReport(),
     tools: () => tools, settings: () => settings, win: () => win, test: TEST });
   Object.assign(handlers, phoneTools.handlers);
+  wipeTools = require('./wipe-main')({ S, backupFolder, tempRoot, settings: () => settings, tools: () => tools, savePage: phoneTools.savePage, test: TEST });
+  Object.assign(handlers, wipeTools.handlers);
   for (const [name, fn] of Object.entries(handlers)) {
     ipcMain.handle(name, async (_e, arg) => {
       try { return await fn(arg); }
@@ -768,5 +849,5 @@ app.on('will-quit', () => {
   for (const j of Object.values(jobs)) if (j) j.cancel();
   if (data.reader) data.reader.close();
   bk.purgeTemp();
-  fs.rmSync(tempRoot, { recursive: true, force: true });
+  try { fs.rmSync(tempRoot, { recursive: true, force: true }); } catch {}   // a file opened from the phone may still be in use
 });

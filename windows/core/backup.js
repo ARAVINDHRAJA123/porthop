@@ -58,6 +58,11 @@ function fold(line) {
 
 function readPlist(file) { try { return plist.parse(fs.readFileSync(file)); } catch { return null; } }
 
+/// The newest backup of one device, or of any when none is connected. Another device's backup is never taken for this one's.
+function latest(all, udid) {
+  return all.filter((b) => !b.isSnapshot && (!udid || path.basename(b.path) === udid)).sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))[0] || null;
+}
+
 function existing(folder) {
   let subs = [];
   try { subs = fs.readdirSync(folder, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.name.startsWith('.')); } catch { return []; }
@@ -765,4 +770,4 @@ function csv(group) {
   return [group.columns, ...group.rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
 }
 
-module.exports = { KINDS, existing, runBackup, runRestore, droppedConnection, encryptionOn, setEncryption, inspect, BackupReader, csv, purgeTemp, unwrap, textFromArchive, stamp };
+module.exports = { KINDS, existing, latest, runBackup, runRestore, droppedConnection, encryptionOn, setEncryption, inspect, BackupReader, csv, purgeTemp, unwrap, textFromArchive, stamp };

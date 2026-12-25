@@ -39,7 +39,9 @@ function loadCatalog(dbPath) {
     // Edited in Photos, and synced with iCloud Photos with the original not on the device.
     const cloud = cols.has('ZCLOUDLOCALSTATE') && cols.has('ZCLOUDASSETGUID')
       ? "CASE WHEN COALESCE(a.ZCLOUDASSETGUID, '') != '' AND COALESCE(a.ZCLOUDLOCALSTATE, 1) = 0 THEN 1 ELSE 0 END" : '0';
-    const sql = `SELECT a.Z_PK pk, ${col('ZUUID', "''")} uuid, ${col('ZHASADJUSTMENTS', '0')} edited, ${cloud} cloud, a.ZDIRECTORY dir, a.ZFILENAME fn, ${orig} orig, ${size} size, ${hidden} hidden,
+    // Newer iOS versions replaced ZHASADJUSTMENTS with a state: 0 is untouched, anything else was edited in Photos.
+    const edited = cols.has('ZHASADJUSTMENTS') ? col('ZHASADJUSTMENTS', '0') : col('ZADJUSTMENTSSTATE', '0');
+    const sql = `SELECT a.Z_PK pk, ${col('ZUUID', "''")} uuid, ${edited} edited, ${cloud} cloud, a.ZDIRECTORY dir, a.ZFILENAME fn, ${orig} orig, ${size} size, ${hidden} hidden,
         ${col('ZFAVORITE', '0')} fav, ${col('ZTRASHEDSTATE', '0')} trashed, ${col('ZKIND', '0')} kind, ${col('ZDATECREATED', '0')} ts,
         ${col('ZWIDTH', '0')} w, ${col('ZHEIGHT', '0')} h, ${col('ZDURATION', '0.0')} dur, ${shot} shot,
         ${col('ZCAMERACAPTUREDEVICE', '0')} cam, ${col('ZKINDSUBTYPE', '0')} sub, ${col('ZMODIFICATIONDATE', '0')} modified
@@ -138,8 +140,9 @@ const FILTERS = {
   all: () => true, photos: (a) => !a.isVideo, videos: (a) => a.isVideo, live: (a) => a.isLivePhoto,
   screenshots: (a) => a.isScreenshot, favorites: (a) => a.isFavorite, heic: (a) => a.isHEIC,
 };
+const lengthOf = (a) => (a.isVideo ? Math.max(0, a.duration) : 0);
 const SORTS = {
-  date: (a) => a.ts, size: (a) => a.fileSize, name: (a) => a.filename, original: (a) => a.originalFilename,
+  date: (a) => a.ts, size: (a) => a.fileSize, length: lengthOf, name: (a) => a.filename, original: (a) => a.originalFilename,
   folder: (a) => a.directory, resolution: (a) => a.width * a.height, kind: (a) => (a.isVideo ? 2 : a.isLivePhoto ? 1 : 0),
 };
 const natural = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -155,6 +158,8 @@ function view(assets, { filter = 'all', search = '', sort = 'date', ascending = 
   const sign = ascending ? 1 : -1;
   return [...list].sort((a, b) => {
     const x = key(a), y = key(b);
+    // Photos have no length, so they follow the videos in both directions.
+    if (key === lengthOf && (x > 0) !== (y > 0)) return x > 0 ? -1 : 1;
     const c = typeof x === 'string' ? natural.compare(x, y) : x - y;
     return c !== 0 ? c * sign : a.id - b.id;
   });

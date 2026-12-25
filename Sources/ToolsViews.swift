@@ -3,29 +3,13 @@ import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
 
-// MARK: - The tools card on the device screen
+// MARK: - The report button on the device screen
 
-struct PhoneToolsCard: View {
+struct PhoneReportButton: View {
     @ObservedObject var m: DeviceManager
-    @State private var reportBusy = false
-
     var body: some View {
-        Card {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Phone tools").font(.headline)
-                WrapLayout(spacing: 10) {
-                    tool("Screen", "rectangle.on.rectangle", "nav_screen")
-                    tool("Apps", "square.grid.2x2", "nav_apps")
-                    if !m.isAndroid { tool("Music & Ringtones", "music.note", "nav_music") }
-                    tool("Spyware Check", "checkmark.shield", "nav_check")
-                    Button { saveReport() } label: { Label("Save Phone Report…", systemImage: "doc.richtext") }.buttonStyle(SoftButtonStyle())
-                }
-            }
-        }
-    }
-
-    private func tool(_ title: String, _ symbol: String, _ route: String) -> some View {
-        Button { m.selection = route } label: { Label(title, systemImage: symbol) }.buttonStyle(SoftButtonStyle())
+        Button { saveReport() } label: { Label("Save Phone Report…", systemImage: "doc.richtext") }.buttonStyle(SoftButtonStyle())
+            .help("A PDF with the model, battery health, storage and serial number")
     }
 
     private func saveReport() {
@@ -44,33 +28,47 @@ final class ScreenModel: ObservableObject {
     @Published var size = CGSize.zero
     @Published var live = false
     @Published var message = ""
+    /// Why the screen isn't showing, once it is clear that it won't by itself.
+    @Published var trouble: Trouble?
     @Published var recordingSince: Date?
     @Published var layer: CALayer?
     private var android: AndroidScreen?
     private var iphone: IPhoneScreen?
     private(set) var device: Device?
+    private var kind = "iPhone"
     private var tools: Tools?
     private var sizeTimer: Timer?
 
-    func start(device: Device, tools: Tools, name: String) {
+    private func fail(_ cause: Trouble.Cause, _ why: String) {
+        live = false
+        message = ""
+        trouble = Trouble(cause, why: why, phone: device?.isAndroid == true ? "phone" : kind)
+    }
+
+    func start(device: Device, tools: Tools, name: String, kind: String) {
         stop()
+        self.kind = kind
         self.device = device
         self.tools = tools
+        trouble = nil
         if device.isAndroid {
             let s = AndroidScreen(device: device, tools: tools)
             s.onSize = { [weak self] size in self?.size = size; self?.live = true; self?.message = "" }
-            s.onEnded = { [weak self] why in self?.live = false; self?.message = why }
+            s.onEnded = { [weak self] why in self?.fail(.adb, why) }
             android = s
             layer = s.layer
             message = "Waiting for the phone's screen… unlock it if it is locked."
             s.start()
         } else {
             IPhoneScreen.allowScreenCaptureDevices()
-            message = "Looking for the iPhone's screen… keep it unlocked."
+            let looking = "Looking for the \(kind)'s screen… keep it unlocked."
+            message = AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined
+                ? "Waiting for your answer: macOS is asking if PortHop may use the camera. That is how it shows an \(kind)'s screen; no camera is turned on." : looking
             AVCaptureDevice.requestAccess(for: .video) { ok in
                 Task { @MainActor in
-                    if ok { self.findIPhone(udid: device.udid, name: name, tries: 20) }
-                    else { self.message = "macOS treats an iPhone's screen like a camera. Allow PortHop in System Settings › Privacy & Security › Camera, then open this again." }
+                    guard self.device?.udid == device.udid else { return }
+                    if ok { self.message = looking; self.findIPhone(udid: device.udid, name: name, tries: 20) }
+                    else { self.fail(.camera, "") }
                 }
             }
         }
@@ -80,7 +78,7 @@ final class ScreenModel: ObservableObject {
         guard device?.udid == udid, iphone == nil else { return }
         if let d = IPhoneScreen.find(udid: udid, name: name) {
             let s = IPhoneScreen()
-            guard s.start(d) else { message = "The iPhone's screen is in use by another app (QuickTime Player, say). Close it and open this again."; return }
+            guard s.start(d) else { fail(.screenBusy, "Another app is using the \(kind)'s screen."); return }
             iphone = s
             layer = s.preview
             live = true
@@ -91,7 +89,7 @@ final class ScreenModel: ObservableObject {
         } else if tries > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.findIPhone(udid: udid, name: name, tries: tries - 1) }
         } else {
-            message = "The iPhone's screen didn't appear. Unlock it, tap Trust if it asks, close QuickTime Player if it is showing the iPhone, then open this again. Showing the screen needs a USB cable."
+            fail(.screenBusy, "")
         }
     }
 
@@ -125,14 +123,14 @@ final class ScreenModel: ObservableObject {
         let url = folder(.picturesDirectory).appendingPathComponent("Screenshot \(stamp()).png")
         if let iphone {
             if iphone.screenshot(to: url) { NSWorkspace.shared.activateFileViewerSelecting([url]); message = "Screenshot saved in Pictures › PortHop." }
-            else { message = "The screenshot could not be saved." }
+            else { message = "The screenshot could not be saved. Check that the Mac has room, then try again." }
             return
         }
         message = "Taking a screenshot…"
         Task.detached {
             let ok = AndroidScreen.screenshot(device: device, tools: tools, to: url)
             await MainActor.run {
-                self.message = ok ? "Screenshot saved in Pictures › PortHop." : "The phone did not send a screenshot."
+                self.message = ok ? "Screenshot saved in Pictures › PortHop." : "The phone did not send a screenshot. Unlock it and try again."
                 if ok { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
         }
@@ -142,7 +140,7 @@ final class ScreenModel: ObservableObject {
         let done: (URL?) -> Void = { [weak self] url in
             self?.recordingSince = nil
             if let url { self?.message = "Recording saved in Movies › PortHop."; NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            else { self?.message = "The recording could not be saved." }
+            else { self?.message = "The recording could not be saved. Check that the Mac has room, then record again." }
         }
         if recordingSince != nil {
             android?.stopRecording(done)
@@ -213,13 +211,8 @@ struct ScreenView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(m.deviceName) screen").font(.system(size: 22, weight: .bold))
-                    Text(m.isAndroid ? "Live over USB. Click to tap, drag to swipe." : "Live over USB, the way QuickTime Player shows it.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
+            PageHeader(symbol: "rectangle.on.rectangle", color: Color(nsColor: .systemTeal), title: "Screen",
+                       subtitle: m.isAndroid ? "\(m.deviceName), live over USB. Click to tap, drag to swipe." : "\(m.deviceName), live over USB, the way QuickTime Player shows it.") {
                 if m.isAndroid {
                     Button { model.key(4) } label: { Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly) }.help("Back").buttonStyle(SoftButtonStyle())
                     Button { model.key(3) } label: { Label("Home", systemImage: "circle").labelStyle(.iconOnly) }.help("Home").buttonStyle(SoftButtonStyle())
@@ -237,22 +230,28 @@ struct ScreenView: View {
                 .help(m.isPro ? "Records the phone's screen to a movie" : "Screen recording is part of PortHop Pro; the live view and screenshots are free")
             }
             GeometryReader { geo in
-                let ratio = model.size == .zero ? 9.0 / 19.5 : model.size.width / model.size.height
-                let fit = CGSize(width: min(geo.size.width, geo.size.height * ratio), height: min(geo.size.height, geo.size.width / ratio))
+                let ratio = model.size == .zero ? (m.isIPad ? 3.0 / 4.0 : 9.0 / 19.5) : model.size.width / model.size.height
+                let room = CGSize(width: max(80, geo.size.width - 12), height: max(80, geo.size.height - 12))
+                let fit = CGSize(width: min(room.width, room.height * ratio), height: min(room.height, room.width / ratio))
                 ZStack {
-                    LayerView(layer: model.layer)
-                        .frame(width: fit.width, height: fit.height)
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    PhoneFrame(corner: min(fit.width, fit.height) * 0.11) { LayerView(layer: model.layer).frame(width: fit.width, height: fit.height) }
                         .gesture(DragGesture(minimumDistance: 0).onChanged { v in if dragStart == nil { dragStart = v.startLocation } }.onEnded { v in
                             let a = (Double(v.startLocation.x / fit.width), Double(v.startLocation.y / fit.height))
                             let b = (Double(v.location.x / fit.width), Double(v.location.y / fit.height))
                             if hypot(v.translation.width, v.translation.height) < 6 { model.tap(a.0, a.1) } else { model.swipe(a, b) }
                             dragStart = nil
                         })
-                    if !model.live {
+                    if let t = model.trouble {
+                        TroubleCard(trouble: t) {
+                            Button { restart() } label: { Label("Try Again", systemImage: "arrow.clockwise") }.buttonStyle(PrimaryButtonStyle()).disabled(!m.isReady)
+                        }
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surface))
+                        .frame(maxWidth: 460)
+                    } else if !model.live {
                         VStack(spacing: 12) {
-                            ProgressView().controlSize(.large).opacity(model.message.hasPrefix("Looking") || model.message.hasPrefix("Waiting") ? 1 : 0)
-                            Text(model.message).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.9)).frame(maxWidth: 280)
+                            ProgressView().controlSize(.large).colorScheme(.dark)
+                            Text(model.message).font(.system(size: 13)).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.9))
+                                .frame(maxWidth: max(120, fit.width - 44)).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -260,10 +259,14 @@ struct ScreenView: View {
             }
             Text(model.live ? model.message : " ").font(.callout).foregroundStyle(.secondary)
         }
-        .padding(24)
+        .padding(.horizontal, Page.margin).padding(.top, Page.top).padding(.bottom, 20)
         .navigationTitle("Screen")
-        .onAppear { if let d = m.device, let t = m.tools { model.start(device: d, tools: t, name: m.deviceName) } }
+        .onAppear { restart() }
         .onDisappear { model.stop() }
+    }
+
+    private func restart() {
+        if let d = m.device, let t = m.tools { model.start(device: d, tools: t, name: m.deviceName, kind: m.deviceKind) }
     }
 }
 
@@ -281,16 +284,13 @@ struct AppsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Apps on \(m.deviceName)").font(.system(size: 22, weight: .bold))
-                    Text(m.appsLoaded ? "\(Fmt.count(m.installedApps.count)) apps you installed" : "Reading the app list…").font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
-                TextField("Search apps", text: $search).textFieldStyle(.roundedBorder).frame(width: 200)
+            PageHeader(symbol: "square.grid.2x2.fill", color: Color(nsColor: .systemIndigo), title: "Apps",
+                       subtitle: m.appsLoaded ? "\(Fmt.count(m.installedApps.count)) app\(m.installedApps.count == 1 ? "" : "s") you installed on \(m.deviceName)" : "Reading the app list…") {
+                SearchField(prompt: "Search apps", text: $search, width: 190)
                 Button { m.loadApps() } label: { Label("Refresh", systemImage: "arrow.clockwise").labelStyle(.iconOnly) }.help("Refresh").buttonStyle(SoftButtonStyle()).disabled(m.appsBusy)
                 Button { install() } label: { Label("Install App…", systemImage: "plus") }.buttonStyle(PrimaryButtonStyle()).disabled(m.appsBusy)
             }
+            SetbackCard(m: m, area: .apps)
             if !m.appsMessage.isEmpty {
                 HStack(spacing: 8) {
                     if m.appsBusy { ProgressView().controlSize(.small) }
@@ -311,15 +311,23 @@ struct AppsView: View {
                     if app.bytes > 0 { Text(Fmt.bytes(app.bytes)).font(.caption).foregroundStyle(.secondary).monospacedDigit() }
                     Button("Remove…") { removing = app }.buttonStyle(.link).disabled(m.appsBusy)
                 }
-                .padding(.vertical, 3)
+                .padding(.vertical, 5)
             }
             .listStyle(.inset)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .scrollContentBackground(.hidden)
+            .overlay {
+                if m.appsLoaded && shown.isEmpty {
+                    EmptyPage(symbol: "square.grid.2x2", title: search.isEmpty ? "No apps to show" : "No app matches",
+                              text: search.isEmpty ? "Apps you install on \(m.deviceName) appear here." : "Try part of the app's name.") { EmptyView() }
+                }
+            }
+            .contentSurface(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             Text(m.isAndroid ? "Installs .apk files. Removing an app deletes everything it stores on the phone."
-                             : "Installs .ipa files that are signed for this iPhone: your own builds, ad-hoc and company apps. App Store apps can't be installed this way. Removing an app deletes everything it stores on the iPhone.")
+                             : "Installs .ipa files that are signed for this \(m.deviceKind): your own builds, ad-hoc and company apps. App Store apps can't be installed this way. Removing an app deletes everything it stores on the \(m.deviceKind).")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .padding(24)
+        .padding(.horizontal, Page.margin).padding(.top, Page.top).padding(.bottom, 20)
         .navigationTitle("Apps")
         .onAppear { if !m.appsLoaded || m.installedApps.isEmpty { m.loadApps() } }
         .confirmationDialog("Remove \(removing?.name ?? "this app")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
@@ -333,7 +341,7 @@ struct AppsView: View {
     private func install() {
         let p = NSOpenPanel()
         p.allowedContentTypes = [UTType(filenameExtension: m.isAndroid ? "apk" : "ipa") ?? .data]
-        p.message = m.isAndroid ? "Choose an Android app (.apk)" : "Choose an iPhone app (.ipa) signed for this iPhone"
+        p.message = m.isAndroid ? "Choose an Android app (.apk)" : "Choose an app (.ipa) signed for this \(m.deviceKind)"
         guard p.runModal() == .OK, let url = p.url else { return }
         m.installApp(url)
     }
@@ -354,13 +362,10 @@ struct MusicView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Music & Ringtones").font(.system(size: 22, weight: .bold))
-                    Text(summary).font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
-                TextField("Search", text: $search).textFieldStyle(.roundedBorder).frame(width: 180)
+            PageHeader(symbol: "music.note", color: Color(nsColor: .systemPink), title: "Music & Ringtones", subtitle: summary) {
+                SearchField(prompt: "Search songs", text: $search, width: 190)
+                Button { m.loadMusic() } label: { Image(systemName: "arrow.clockwise") }
+                    .buttonStyle(SoftButtonStyle()).disabled(m.musicBusy).help("Read the music library again").accessibilityLabel("Refresh")
                 Button { makingTone = true } label: { Label("Make a Ringtone…", systemImage: "bell.badge") }.buttonStyle(SoftButtonStyle())
             }
             HStack(spacing: 10) {
@@ -377,10 +382,12 @@ struct MusicView: View {
                 if m.musicBusy && m.musicJob != nil { Button("Stop") { m.stopMusic() }.buttonStyle(SoftButtonStyle()) }
                 Spacer()
             }
+            SetbackCard(m: m, area: .music)
             if !m.musicMessage.isEmpty {
                 HStack(spacing: 8) {
                     if m.musicBusy { ProgressView().controlSize(.small) }
                     Text(m.musicMessage).font(.callout).foregroundStyle(.secondary)
+                    if !m.musicBusy { CarryOnButton(m: m, area: .music) }
                 }
             }
             Table(shown, selection: $selection) {
@@ -393,11 +400,22 @@ struct MusicView: View {
                     Text(!s.onPhone ? "In the cloud" : (s.isProtected ? "Apple Music" : "")).font(.caption).foregroundStyle(.secondary)
                 }.width(90)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            Text("Copies songs synced from a computer or bought in the iTunes Store, and ringtones. Apple Music downloads play only in the Music app, and songs not downloaded to the iPhone stay in the cloud; both are listed but not copied. Adding music to an iPhone needs Finder.")
+            .tableStyle(.inset(alternatesRowBackgrounds: false))
+            .scrollContentBackground(.hidden)
+            .contentSurface(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                if m.musicLoaded && !m.musicBusy && shown.isEmpty && m.setbacks[.music] == nil {
+                    EmptyPage(symbol: "music.note", title: m.songs.isEmpty ? "No music on this \(m.deviceKind)" : "Nothing matches",
+                              text: m.songs.isEmpty ? "Songs synced from a computer, bought in the iTunes Store, and ringtones show up here." : "No song, artist or album has “\(search)” in it.") {
+                        if m.songs.isEmpty { Button("Look Again") { m.loadMusic() }.buttonStyle(SoftButtonStyle()) } else { Button("Clear Search") { search = "" }.buttonStyle(SoftButtonStyle()) }
+                    }
+                }
+            }
+            Text("Copies songs synced from a computer or bought in the iTunes Store, and ringtones. Apple Music downloads play only in the Music app, and songs not downloaded to the \(m.deviceKind) stay in the cloud; both are listed but not copied. Adding music to an \(m.deviceKind) needs Finder.")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .padding(24)
+        .padding(.horizontal, Page.margin).padding(.top, Page.top).padding(.bottom, 20)
         .navigationTitle("Music")
         .onAppear { if !m.musicLoaded { m.loadMusic() } }
         .sheet(isPresented: $makingTone) { RingtoneSheet(m: m) }
@@ -432,15 +450,19 @@ struct RingtoneSheet: View {
     @State private var seconds = 30.0
     @State private var toAndroid = true
     @State private var player: AVAudioPlayer?
+    @State private var problem = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Make a Ringtone").font(.title2.bold())
-            Text("Pick a song or sound file on this Mac (songs from the iPhone can be copied over first). Ringtones are up to 40 seconds.")
+            Text("Pick a song or sound file on this Mac (songs from the \(m.deviceKind) can be copied over first). Ringtones are up to 40 seconds.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button(source == nil ? "Choose a File…" : "Choose Another…") { choose() }.buttonStyle(SoftButtonStyle())
                 Text(source?.lastPathComponent ?? "No file chosen").lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+            }
+            if !problem.isEmpty {
+                Label(problem, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
             }
             if source != nil && length > 0 {
                 VStack(alignment: .leading, spacing: 6) {
@@ -470,15 +492,19 @@ struct RingtoneSheet: View {
         guard p.runModal() == .OK, let url = p.url else { return }
         source = url
         start = 0
+        problem = ""
         Task {
             length = await RingtoneMaker.duration(of: url)
+            if length <= 0 { problem = "“\(url.lastPathComponent)” can't be read as a sound file. Songs protected by Apple Music can't be used. Choose another file." }
             seconds = min(30, max(5, length))
         }
     }
 
     private func preview() {
         if player?.isPlaying == true { player?.stop(); player = nil; return }
-        guard let source, let p = try? AVAudioPlayer(contentsOf: source) else { return }
+        guard let source else { return }
+        guard let p = try? AVAudioPlayer(contentsOf: source) else { problem = "This file can't be played here, but you can still try to save the ringtone."; return }
+        problem = ""
         p.currentTime = start
         p.play()
         player = p
@@ -507,19 +533,19 @@ struct SpywareView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Spyware check").font(.system(size: 26, weight: .bold))
-                    Text("Looks for traces of known spyware: the websites, programs, accounts and apps that investigators at Amnesty International, Citizen Lab and others have published for Pegasus, Predator, stalkerware and more. "
-                         + (m.isAndroid ? "An Android phone is checked live over USB; nothing is installed or changed on it." : "An iPhone is checked through its newest backup, so nothing on the iPhone is touched."))
+                VStack(alignment: .leading, spacing: 10) {
+                    PageHeader(symbol: "checkmark.shield.fill", color: Theme.success, title: "Spyware Check",
+                               subtitle: m.isAndroid ? "Checked live over USB. Nothing is installed or changed on the phone." : "Checked through the newest backup, so nothing on the \(m.deviceKind) is touched.")
+                    Text("Looks for traces of known spyware: the websites, programs, accounts and apps that investigators at Amnesty International, Citizen Lab and others have published for Pegasus, Predator, stalkerware and more.")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 indicatorsCard
                 checkCard
                 if let r = m.spyReport { results(r) }
             }
-            .padding(24)
-            .frame(maxWidth: 900)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Page.margin).padding(.top, Page.top).padding(.bottom, 20)
+            .frame(maxWidth: 980, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("Spyware Check")
         .onAppear {
@@ -583,8 +609,10 @@ struct SpywareView: View {
                     Button { m.runSpywareCheck() } label: { Label("Check Now", systemImage: "checkmark.shield") }
                         .buttonStyle(PrimaryButtonStyle()).disabled(m.spyBusy || m.spySources.isEmpty || (!m.isAndroid && m.spyBackup == nil))
                     if m.spyBusy { ProgressView().controlSize(.small) }
+                    if m.spyTask != nil { Button("Stop") { m.stopSpywareCheck() }.buttonStyle(SoftButtonStyle()) }
                     if !m.spyMessage.isEmpty { Text(m.spyMessage).font(.callout).foregroundStyle(.secondary) }
                 }
+                SetbackCard(m: m, area: .spy)
             }
         }
     }
@@ -668,7 +696,7 @@ struct RemoveCopiedButton: View {
             .disabled(m.cleanupBusy)
             .help("Removes the copied files from the phone, only where the copy on this Mac is complete")
             .confirmationDialog("Remove the copied files from \(m.deviceName)?", isPresented: $asking, titleVisibility: .visible) {
-                Button("Remove from Phone", role: .destructive) { m.removeCopiedFromAndroid { m.afcMessage = $0; m.afcMessageIsError = false } }
+                Button("Remove from Phone", role: .destructive) { m.removeCopiedFromAndroid() }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Each file is checked against its copy on this Mac first; files whose copy is missing or incomplete stay on the phone. Removed files can't be brought back by PortHop.")
@@ -690,7 +718,7 @@ struct AndroidTargetCard: View {
             IconTile(symbol: "smartphone", color: Color(red: 0.24, green: 0.73, blue: 0.45), size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(m.deviceNames[phone.udid] ?? "Android phone").font(.system(size: 14, weight: .semibold))
-                Text("Android phone · drop a group here to send it straight across").font(.caption).foregroundStyle(Theme.secondary)
+                Text("Android · drop a group here to send it straight across").font(.caption).foregroundStyle(Theme.secondary)
             }
             Spacer()
         }

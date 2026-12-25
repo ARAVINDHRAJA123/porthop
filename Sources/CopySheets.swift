@@ -27,7 +27,21 @@ struct ExportSheet: View {
     @State private var androidJPEG = true
     @State private var removeAfter = false
     private var target: Device? { request.androidTarget }
-    private var lowSpace: Bool { if target == nil, let f = freeBytes { return f < totalBytes + 500_000_000 }; return false }
+    /// What is in the chosen folder already and what is new; nil until it has been looked through.
+    @State private var count: Already.Count?
+    private var countKey: String {
+        let o = m.options
+        return "\(destination?.path ?? "")|\(o.skipExisting)|\(o.editedVersions)|\(o.includeLiveVideo)|\(o.convertHEIC)|\(o.useOriginalNames)|\(o.subfolder.rawValue)|\(o.folderPattern)|\(o.namePattern)"
+    }
+    private var lowSpace: Bool {
+        guard target == nil, let f = freeBytes else { return false }
+        return f < (count?.room ?? totalBytes + 500_000_000)
+    }
+    private var allThere: Bool { count.map { $0.new == 0 && $0.there > 0 } ?? false }
+    private var copyLabel: String {
+        guard let c = count, c.there > 0 else { return "Copy \(Fmt.count(request.assets.count)) Item\(request.assets.count == 1 ? "" : "s")" }
+        return c.new == 0 ? "Continue" : "Copy \(Fmt.count(c.new)) New Item\(c.new == 1 ? "" : "s")"
+    }
     private var fatProblem: Bool {
         guard destination != nil, hugeCount > 0 else { return false }
         let f = destinationFormat.lowercased()
@@ -41,7 +55,7 @@ struct ExportSheet: View {
                 IconTile(symbol: "square.and.arrow.down.fill", color: Theme.accent, size: 46)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(request.title).font(.system(size: 19, weight: .bold))
-                    Text("\(Fmt.bytes(totalBytes)) to copy. Nothing is removed from your \(m.deviceKind).")
+                    Text(allThere ? "Nothing new to copy. Nothing is removed from your \(m.deviceKind)." : "\(Fmt.bytes(count?.newBytes ?? totalBytes)) to copy. Nothing is removed from your \(m.deviceKind).")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -92,8 +106,15 @@ struct ExportSheet: View {
                             }
                         }
                     }
-                    if let free = freeBytes {
-                        notice(lowSpace ? "Not enough room: \(Fmt.bytes(free)) free, about \(Fmt.bytes(totalBytes)) needed."
+                    if let c = count, c.there > 0 {
+                        notice(c.new == 0 ? "\(c.there == 1 ? "It is" : "All \(Fmt.count(c.there)) are") in this folder already."
+                                          : "\(Fmt.count(c.there)) \(c.there == 1 ? "is" : "are") in this folder already. \(Fmt.count(c.new)) \(c.new == 1 ? "is" : "are") new (\(Fmt.bytes(c.newBytes))).",
+                               "checkmark.circle.fill", .green)
+                    } else if destination != nil && count == nil {
+                        notice("Checking what is there already…", "magnifyingglass", .secondary)
+                    }
+                    if let free = freeBytes, count != nil || !lowSpace {
+                        notice(lowSpace ? "Not enough room: \(Fmt.bytes(free)) free, about \(Fmt.bytes(count?.room ?? totalBytes)) needed. Make room, or choose another folder."
                                         : "\(Fmt.bytes(free)) free here — enough room.",
                                lowSpace ? "exclamationmark.triangle.fill" : "checkmark.circle.fill", lowSpace ? .orange : .green)
                     }
@@ -219,7 +240,7 @@ struct ExportSheet: View {
                     }
                     dismiss()
                     m.startExport(assets, to: destination, albumName: request.albumName)
-                } label: { Label("Copy \(Fmt.count(request.assets.count)) Item\(request.assets.count == 1 ? "" : "s")", systemImage: "arrow.down.circle.fill") }
+                } label: { Label(copyLabel, systemImage: "arrow.down.circle.fill") }
                 .buttonStyle(PrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled((destination == nil && target == nil) || lowSpace)
@@ -228,6 +249,17 @@ struct ExportSheet: View {
         .padding(24)
         .frame(width: 560)
         .background(Theme.bg)
+        .task(id: countKey) {
+            count = nil
+            guard target == nil, let destination else { return }
+            try? await Task.sleep(nanoseconds: 200_000_000)   // a name pattern is typed letter by letter
+            if Task.isCancelled { return }
+            var o = m.options
+            o.albumName = request.albumName; o.deviceName = m.deviceName
+            let assets = request.assets, options = o
+            let c = await Task.detached(priority: .userInitiated) { Already.count(assets, options, in: destination) }.value
+            if !Task.isCancelled { count = c }
+        }
         .onChange(of: destination) { d in
             freeBytes = d.flatMap(VolumeInfo.freeSpace)
             destinationFormat = d.map(VolumeInfo.format) ?? ""
@@ -318,23 +350,50 @@ struct SummarySheet: View {
     let summary: ExportSummary
     @Environment(\.dismiss) private var dismiss
     @State private var shown = false
-    @State private var askRemove = false
-    @State private var removeNote = ""
+
+    /// Everything was in the folder already, so nothing had to move.
+    private var nothingNew: Bool { summary.isClean && summary.sentTo == nil && summary.copied == 0 && summary.skipped > 0 }
+    private var stoppedShort: Bool { summary.stoppedShort }
+    /// The drive the copies are on, kept so its button can still say it is safe to unplug.
+    @State private var drive: VolumeInfo?
+    @State private var askUndo = false
+    private var onDrive: Bool { summary.destination.path.hasPrefix("/Volumes/") }
+    /// A folder that went away is back once its drive is.
+    private var reachable: Bool { !summary.folderLost || FileManager.default.fileExists(atPath: summary.destination.deletingLastPathComponent().path) }
+    /// How many are still to do when the copy stopped before the end.
+    private var left: Int { max(0, summary.total - summary.copied - summary.skipped) }
+
+    /// What to do about a copy that didn't get through.
+    private var trouble: Trouble? {
+        if let e = summary.fatalError { return Trouble(e.lowercased().contains("space") ? .space : .saving, why: e, phone: m.phoneWord) }
+        if summary.folderLost { return Trouble(onDrive ? .drive : .saving, why: "", phone: m.phoneWord) }
+        if summary.folderFull { return Trouble(.space, why: "", phone: m.phoneWord) }
+        if summary.stalled { return Trouble(m.isAndroid ? .adb : .locked, why: "", phone: m.phoneWord) }
+        if summary.disconnected { return Trouble(.unplugged, why: "", phone: m.phoneWord) }
+        if !summary.sendFailures.isEmpty && !summary.cancelled { return Trouble(.adb, why: "", phone: "phone") }
+        if !summary.cancelled && summary.failures.contains(where: { $0.reason.localizedCaseInsensitiveContains("only in iCloud") }) { return Trouble(.iCloudOnly, why: "", phone: m.phoneWord) }
+        return nil
+    }
 
     private var title: String {
-        if summary.fatalError != nil { return "The export couldn't start" }
+        if summary.fatalError != nil { return "The copy couldn't start" }
         if summary.sentTo != nil && !summary.cancelled { return summary.sendFailures.isEmpty && summary.failures.isEmpty ? "Sent" : "Sent, with problems" }
+        if summary.folderLost { return onDrive ? "The drive was disconnected" : "The folder is no longer there" }
+        if summary.folderFull { return onDrive ? "The drive is full" : "This Mac is full" }
         if summary.stalled { return "The \(m.deviceKind) stopped responding" }
         if summary.disconnected { return "The \(m.deviceKind) was disconnected" }
-        if summary.cancelled { return "Export stopped" }
+        if summary.cancelled { return "Copy stopped" }
+        if nothingNew { return "Everything is already there" }
         if !summary.failures.isEmpty { return "Done, but \(Fmt.count(summary.failures.count)) item\(summary.failures.count == 1 ? "" : "s") couldn't be copied" }
         return "All done"
     }
     private var subtitle: String {
-        if let e = summary.fatalError { return e }
-        if summary.stalled { return "Everything copied so far is safe. It usually means the \(m.deviceKind) locked itself: unlock it, then export to the same folder to continue." }
-        if summary.disconnected { return "Everything copied so far is safe. Plug it back in and export to the same folder to continue where it stopped." }
-        if summary.cancelled { return "Everything copied so far is safe. Export to the same folder again to continue where it stopped." }
+        if summary.fatalError != nil { return "Nothing was copied. Follow these steps, or choose another folder." }
+        if stoppedShort {
+            let n = left == 0 ? "" : " \(Fmt.count(left)) \(left == 1 ? "is" : "are") left."
+            return (summary.copied + summary.skipped > 0 ? "Everything copied so far is safe." : "Nothing was copied yet.") + n + (summary.cancelled ? " Carry on whenever you like." : " Follow these steps, then carry on from where it stopped.")
+        }
+        if nothingNew { return "\(summary.skipped == 1 ? "This item is" : "All \(Fmt.count(summary.skipped)) are") in “\(summary.destination.lastPathComponent)”, so nothing had to be copied." }
         if let to = summary.sentTo {
             return "\(Fmt.count(summary.sentCount)) sent to \(to)" + (summary.sentAlready > 0 ? ", \(Fmt.count(summary.sentAlready)) already there" : "")
                 + (summary.sendFailures.isEmpty ? "." : ". \(Fmt.count(summary.sendFailures.count)) couldn't be sent: \(summary.sendFailures.prefix(3).joined(separator: ", ")).")
@@ -344,16 +403,26 @@ struct SummarySheet: View {
         return s + "."
     }
 
+    /// How tall the part between the title and the buttons may get, so Done never ends up below the screen.
+    private var room: CGFloat {
+        guard let w = NSApp.windows.filter({ $0.isVisible && $0.sheetParent == nil }).max(by: { $0.frame.height < $1.frame.height }) else { return 530 }
+        let below = w.frame.maxY - (w.screen?.visibleFrame.minY ?? w.frame.minY)
+        return max(260, max(w.frame.height, below) - 290)
+    }
+    /// Removing has been started for this copy, so its progress or its steps take the place of what the copy had to say.
+    private var removing: Bool { m.removal?.copy == summary.id }
+
     var body: some View {
         VStack(spacing: 18) {
             ZStack {
                 let color: Color = summary.isClean ? .green : .orange
-                Circle().fill(color.opacity(0.14)).frame(width: 92, height: 92).scaleEffect(shown ? 1 : 0.4)
-                Circle().trim(from: 0, to: shown ? 1 : 0).stroke(color.gradient, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                    .frame(width: 72, height: 72).rotationEffect(.degrees(-90))
+                let big: CGFloat = summary.isClean ? 1 : 0.7   // what to do matters more than the sign
+                Circle().fill(color.opacity(0.14)).frame(width: 92 * big, height: 92 * big).scaleEffect(shown ? 1 : 0.4)
+                Circle().trim(from: 0, to: shown ? 1 : 0).stroke(color.gradient, style: StrokeStyle(lineWidth: 5 * big, lineCap: .round))
+                    .frame(width: 72 * big, height: 72 * big).rotationEffect(.degrees(-90))
                     .animation(.easeOut(duration: 0.6), value: shown)
                 Image(systemName: summary.isClean ? "checkmark" : "exclamationmark")
-                    .font(.system(size: 32, weight: .bold)).foregroundStyle(color.gradient)
+                    .font(.system(size: 32 * big, weight: .bold)).foregroundStyle(color.gradient)
                     .scaleEffect(shown ? 1 : 0.2).opacity(shown ? 1 : 0)
                     .animation(.spring(response: 0.45, dampingFraction: 0.55).delay(0.35), value: shown)
             }
@@ -363,6 +432,36 @@ struct SummarySheet: View {
                 Text(subtitle).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            ScrollView { details.padding(.horizontal, 26) }
+                .frame(maxHeight: room).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, -26)
+            HStack {
+                if summary.fatalError == nil && summary.sentTo == nil {
+                    Button { NSWorkspace.shared.open(summary.destination) } label: { Label("Show in Finder", systemImage: "folder") }
+                        .buttonStyle(SoftButtonStyle()).disabled(!FileManager.default.fileExists(atPath: summary.destination.path))
+                }
+                Spacer()
+                if trouble == nil && (summary.cancelled || !summary.failures.isEmpty) { again }
+                Button(m.cleanupBusy ? "Close When Done" : "Done") { dismiss() }
+                    .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction).disabled(m.cleanupBusy)
+            }
+        }
+        .padding(26)
+        .frame(width: 520)
+        .background(Theme.bg)
+        .onAppear { shown = true; drive = m.drive(of: summary.destination) }
+        .confirmationDialog("Move the \(Fmt.count(summary.copied)) copied item\(summary.copied == 1 ? "" : "s") to the Trash?", isPresented: $askUndo, titleVisibility: .visible) {
+            Button("Move to Trash", role: .destructive) { m.undoCopy(summary) }
+            Button("Keep Them", role: .cancel) {}
+        } message: {
+            Text("Only what this copy added to “\(summary.destination.lastPathComponent)” goes. What was there before stays, and nothing changes on the \(m.deviceKind).")
+        }
+        .interactiveDismissDisabled(m.cleanupBusy)
+        .onDisappear { if !m.cleanupBusy { m.removal = nil } }
+    }
+
+    private var details: some View {
+        VStack(spacing: 18) {
             if summary.fatalError == nil && summary.sentTo != nil {
                 HStack(spacing: 10) {
                     stat(summary.sentCount, "Sent", .green, 0)
@@ -381,8 +480,15 @@ struct SummarySheet: View {
                     Label("\(Fmt.count(summary.liveVideos)) Live Photo video\(summary.liveVideos == 1 ? "" : "s") included", systemImage: "livephoto")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if summary.liveMissed > 0 && !stoppedShort {
+                    HStack(spacing: 10) {
+                        Label("\(Fmt.count(summary.liveMissed)) Live Photo video\(summary.liveMissed == 1 ? "" : "s") didn't come across. The photos did.", systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+                        Button("Fetch Them") { m.copyAgain(summary) }.buttonStyle(SoftButtonStyle()).disabled(!m.isBack(summary.deviceID) || m.cleanupBusy)
+                    }
+                }
             }
-            if !summary.failures.isEmpty {
+            if !summary.failures.isEmpty && !removing {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(summary.failures.prefix(500)) { f in
@@ -395,7 +501,7 @@ struct SummarySheet: View {
                         }
                     }
                 }
-                .frame(height: 140)
+                .frame(height: min(140, CGFloat(summary.failures.count) * 42))
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.05)))
             }
             if let report = summary.reportURL {
@@ -405,42 +511,43 @@ struct SummarySheet: View {
                 }
                 .buttonStyle(.plain).foregroundStyle(Theme.accentLight)
             }
-            if summary.options?.removeAfterCopy == true && summary.sentTo == nil && summary.fatalError == nil && summary.copied + summary.skipped > 0 {
-                VStack(spacing: 6) {
-                    if removeNote.isEmpty {
-                        Button { askRemove = true } label: {
-                            if m.cleanupBusy { ProgressView().controlSize(.small) } else { Label("Remove the Copied Items from the \(m.deviceKind)…", systemImage: "trash") }
-                        }
-                        .buttonStyle(SoftButtonStyle()).disabled(m.cleanupBusy || !m.isReady)
-                    } else {
-                        Text(removeNote).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }
-                }
-                .confirmationDialog("Remove the copied items from \(m.deviceName)?", isPresented: $askRemove, titleVisibility: .visible) {
-                    Button("Remove from \(m.deviceKind)", role: .destructive) {
-                        if let o = summary.options { m.removeCopiedFromIPhone(summary, options: o) { removeNote = $0 } }
-                    }
-                    Button("Keep Them", role: .cancel) {}
-                } message: {
-                    Text("Only items whose copy in “\(summary.destination.lastPathComponent)” is complete are removed, the way Image Capture removes them. Keep the \(m.deviceKind) unlocked. PortHop can't bring removed items back; on recent iOS they may still be in Recently Deleted.")
-                }
+            if let trouble, !removing { TroubleCard(trouble: trouble, showsWhy: !trouble.why.isEmpty) { again } }
+            if summary.options?.removeAfterCopy == true && summary.sentTo == nil && summary.fatalError == nil && !stoppedShort && !m.isAndroid
+                && summary.copied + summary.skipped > 0 {
+                RemovalSection(m: m, summary: summary)
             }
-            HStack {
-                if summary.fatalError == nil && summary.sentTo == nil {
-                    Button { NSWorkspace.shared.open(summary.destination) } label: { Label("Show in Finder", systemImage: "folder") }
-                        .buttonStyle(SoftButtonStyle())
+            if summary.fatalError == nil && summary.sentTo == nil { after }
+        }
+    }
+
+    /// What can be done with the copies afterwards: eject their drive, or take them back.
+    @ViewBuilder private var after: some View {
+        if m.undoing {
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Moving the copies to the Trash…").font(.callout).foregroundStyle(Theme.secondary) }
+        } else if let u = m.undone, u.copy == summary.id {
+            Label(u.text, systemImage: "trash").font(.callout).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        if (drive != nil && !summary.folderLost) || m.canUndo(summary) {
+            HStack(spacing: 10) {
+                if let drive, !summary.folderLost { EjectButton(m: m, volume: drive) }
+                if m.canUndo(summary) && !m.undoing {
+                    Button { askUndo = true } label: { Label("Undo This Copy…", systemImage: "arrow.uturn.backward") }.buttonStyle(SoftButtonStyle())
                 }
-                Spacer()
-                if !summary.failures.isEmpty && !summary.disconnected && m.isReady {
-                    Button("Try Those Again") { m.retryFailed(summary) }.buttonStyle(SoftButtonStyle())
-                }
-                Button("Done") { dismiss() }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(26)
-        .frame(width: 500)
-        .background(Theme.bg)
-        .onAppear { shown = true }
+    }
+
+    /// Carries on or tries again, whichever fits, once the device (and the drive) is back.
+    @ViewBuilder private var again: some View {
+        RetryButton(m: m, label: stoppedShort ? "Carry On Copying" : "Try Again", device: summary.deviceID, missing: reachable ? nil : "Waiting for the drive…") { m.copyAgain(summary) }
+        if summary.fatalError != nil || summary.folderLost || summary.folderFull {
+            Button(summary.fatalError != nil ? "Choose Another Folder…" : "Copy the Rest Elsewhere…") {
+                let p = NSOpenPanel()
+                p.canChooseFiles = false; p.canChooseDirectories = true; p.canCreateDirectories = true; p.prompt = "Copy Here"
+                if p.runModal() == .OK, let url = p.url { m.copyAgain(summary, to: url) }
+            }
+            .buttonStyle(SoftButtonStyle()).disabled(!m.isBack(summary.deviceID))
+        }
     }
 
     private func stat(_ n: Int, _ label: String, _ color: Color, _ order: Int) -> some View {
@@ -501,6 +608,7 @@ struct AndroidWirelessSheet: View {
                 }
                 .padding(4)
             }
+            SetbackCard(m: m, area: .wireless)
             if !m.wirelessMessage.isEmpty { Text(m.wirelessMessage).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Spacer()
@@ -514,7 +622,7 @@ struct AndroidWirelessSheet: View {
         .padding(22)
         .frame(width: 500)
         .background(Theme.bg)
-        .onAppear { m.wirelessMessage = "" }
+        .onAppear { m.wirelessMessage = ""; m.clearSetback(.wireless) }
     }
 }
 
@@ -522,6 +630,10 @@ struct AndroidWirelessSheet: View {
 struct AndroidSetupRow: View {
     @ObservedObject var m: DeviceManager
     var body: some View {
+        if m.setbacks[.androidSetup] != nil { SetbackCard(m: m, area: .androidSetup).frame(maxWidth: 560) } else { row }
+    }
+
+    private var row: some View {
         HStack(spacing: 12) {
             Button { m.setUpAndroid() } label: {
                 Label(m.androidSettingUp ? "Downloading…" : "Set Up Android Support", systemImage: "arrow.down.circle")

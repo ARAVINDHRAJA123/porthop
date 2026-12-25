@@ -306,15 +306,16 @@ const usage = `porthop ${version}: copy photos and videos off an iPhone or iPad,
       process.stderr.write(`\r${p.copied + p.skipped + p.failed}/${p.total} · ${bytes(p.bytesDone)} of ${bytes(p.bytesTotal)}${p.bytesPerSecond ? ` · ${bytes(p.bytesPerSecond)}/s` : ''}   `);
     } });
     if (!json) process.stderr.write('\n');
-    const clean = !s.failures.length && !s.cancelled && !s.disconnected && !s.stalled && !s.fatalError;
+    const clean = !s.failures.length && !s.cancelled && !s.disconnected && !s.stalled && !s.folderLost && !s.folderFull && !s.fatalError;
     if (json) {
       emit({ copied: s.copied, skipped: s.skipped, failed: s.failures.map((f) => ({ file: f.filename, reason: f.reason })), notCopied: s.notAttempted, bytes: s.bytesCopied,
-        report: s.reportPath || null, stopped: s.cancelled || s.disconnected || s.stalled, error: s.fatalError || null });
+        report: s.reportPath || null, stopped: s.cancelled || s.disconnected || s.stalled || s.folderLost || s.folderFull, error: s.fatalError || null });
     } else {
       if (s.fatalError) fail(s.fatalError, 1);
       console.log(`Copied ${s.copied}, already there ${s.skipped}, couldn't copy ${s.failures.length}${s.notAttempted ? `, not copied ${s.notAttempted}` : ''} · ${bytes(s.bytesCopied)}`);
       for (const f of s.failures.slice(0, 10)) console.log(`  ${f.filename}: ${f.reason}`);
       if (s.failures.length > 10) console.log(`  …and ${s.failures.length - 10} more`);
+      if (s.folderLost || s.folderFull) console.log(s.folderLost ? 'The folder is no longer there: was its drive unplugged? Run the same command again to carry on.' : 'The drive is full. Make room, then run the same command again to carry on.');
       if (s.reportPath) console.log(`Report: ${s.reportPath}`);
     }
     process.exit(clean ? 0 : 1);

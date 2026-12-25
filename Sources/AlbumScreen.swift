@@ -16,7 +16,8 @@ struct AlbumView: View {
             header
             filterBar
             TimelineStrip(m: m)
-            ForEach(m.catalogWarnings, id: \.self) { w in
+            if m.smartAlbums.isEmpty && !m.isAndroid, let w = m.catalogWarnings.first { LibraryTrouble(m: m, why: w).padding(.horizontal, 16).padding(.vertical, 8) }
+            ForEach(m.smartAlbums.isEmpty && !m.isAndroid ? [] : m.catalogWarnings, id: \.self) { w in
                 Label(w, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout).foregroundStyle(Theme.warning)
                     .padding(.horizontal, 16).padding(.vertical, 8)
@@ -25,16 +26,18 @@ struct AlbumView: View {
             }
             Rectangle().fill(Theme.line).frame(height: 1)
             ZStack {
-                if m.visibleAssets.isEmpty {
+                if m.isOpening {
+                    Color.clear
+                } else if m.visibleAssets.isEmpty {
                     emptyState.transition(.opacity)
                 } else if gridMode {
-                    AssetGrid(m: m, cell: thumbSize).transition(.opacity)
+                    PhotoGrid(m: m, cell: thumbSize)
                 } else {
-                    AssetTable(m: m).transition(.opacity)
+                    AssetTable(m: m)
                 }
             }
-            .animation(.easeInOut(duration: 0.22), value: gridMode)
-            .animation(.easeInOut(duration: 0.22), value: m.visibleAssets.isEmpty)
+            .animation(nil, value: gridMode)   // grid and list swap at once: both showing together is unreadable
+            .animation(m.isOpening ? nil : .easeInOut(duration: 0.22), value: m.visibleAssets.isEmpty)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { ActionBar(m: m) }
         .background(
@@ -44,65 +47,18 @@ struct AlbumView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
-            IconTile(symbol: m.currentAlbum?.icon ?? "photo", color: Theme.color(for: m.currentAlbum?.id ?? ""), size: 46)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(m.currentAlbum?.title ?? "Photos").font(.system(size: 24, weight: .bold)).foregroundStyle(Theme.text)
-                Text("\(Fmt.count(m.visibleAssets.count)) item\(m.visibleAssets.count == 1 ? "" : "s") · \(Fmt.bytes(m.visibleBytes))\(m.visibleVideoCount > 0 ? " · \(Fmt.count(m.visibleVideoCount)) video\(m.visibleVideoCount == 1 ? "" : "s")" : "")")
-                    .font(.callout).foregroundStyle(Theme.secondary).monospacedDigit()
-                    .contentTransition(.numericText())
-            }
-            Spacer()
+        PageHeader(symbol: m.currentAlbum?.icon ?? "photo", color: Theme.color(for: m.currentAlbum?.id ?? ""), title: m.currentAlbum?.title ?? "Photos",
+                   subtitle: m.isOpening ? " " : "\(Fmt.count(m.visibleAssets.count)) item\(m.visibleAssets.count == 1 ? "" : "s") · \(Fmt.bytes(m.visibleBytes))\(m.visibleVideoCount > 0 ? " · \(Fmt.count(m.visibleVideoCount)) video\(m.visibleVideoCount == 1 ? "" : "s")" : "")") {
             if m.isFiltering { ProgressView().controlSize(.small) }
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.faint)
-                TextField("Search name, folder or date", text: $m.searchText).textFieldStyle(.plain)
-                if !m.searchText.isEmpty {
-                    Button { m.searchText = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.faint) }.buttonStyle(.plain)
-                }
-            }
-            .font(.system(size: 13))
-            .padding(.horizontal, 11).padding(.vertical, 6)
-            .frame(width: 230)
-            .glassSurface(Capsule(), fallback: Theme.raised)
+            SearchField(prompt: "Search name, folder or date", text: $m.searchText, width: 230)
             Picker("View", selection: $gridMode) {
                 Image(systemName: "square.grid.2x2").tag(true)
                 Image(systemName: "list.bullet").tag(false)
             }
             .pickerStyle(.segmented).labelsHidden().frame(width: 76)
             .help("Thumbnails or a detailed list")
-            Menu {
-                Picker("Sort by", selection: Binding(get: { m.sortField }, set: { m.setSort($0, ascending: m.sortAscending) })) {
-                    ForEach(SortField.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.inline)
-                Picker("Order", selection: Binding(get: { m.sortAscending }, set: { m.setSort(m.sortField, ascending: $0) })) {
-                    Text(ascendingLabel).tag(true)
-                    Text(descendingLabel).tag(false)
-                }
-                .pickerStyle(.inline)
-            } label: {
-                Image(systemName: "arrow.up.arrow.down").foregroundStyle(Theme.secondary)
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help("Sorted by \(m.sortField.rawValue)")
         }
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
-    }
-
-    private var ascendingLabel: String {
-        switch m.sortField {
-        case .date: return "Oldest First"
-        case .size, .resolution: return "Smallest First"
-        default: return "A to Z"
-        }
-    }
-    private var descendingLabel: String {
-        switch m.sortField {
-        case .date: return "Newest First"
-        case .size, .resolution: return "Largest First"
-        default: return "Z to A"
-        }
+        .padding(.horizontal, Page.margin).padding(.top, Page.top).padding(.bottom, 8)
     }
 
     private var filterBar: some View {
@@ -131,6 +87,15 @@ struct AlbumView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    if !m.copiedIDs.isEmpty || m.onlyNew {
+                        Button { m.onlyNew.toggle() } label: {
+                            Label("Not Copied Yet", systemImage: m.onlyNew ? "checkmark" : "sparkles")
+                                .font(.system(size: 12, weight: m.onlyNew ? .semibold : .regular)).foregroundStyle(m.onlyNew ? Color.white : Theme.secondary)
+                                .padding(.horizontal, 11).padding(.vertical, 5)
+                                .background(Capsule().fill(m.onlyNew ? Theme.accent.opacity(0.9) : (liquidGlass ? Color.white.opacity(0.0001) : Theme.raised.opacity(0.7))))
+                        }
+                        .buttonStyle(.plain).help("Only items without a copy in the folders PortHop copied to, as far as they are connected now")
+                    }
                     if m.minBytes > 0 {
                         Button { m.minBytes = 0 } label: {
                             Label("Over \(Fmt.bytes(m.minBytes))", systemImage: "xmark")
@@ -145,41 +110,51 @@ struct AlbumView: View {
             .padding(liquidGlass ? 4 : 0)
             .glassSurface(Capsule(), fallback: .clear, stroke: .clear)
             Spacer(minLength: 8)
-            Button {
-                m.setSort(m.sortField, ascending: !m.sortAscending)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.up").rotationEffect(.degrees(m.sortAscending ? 0 : 180))
-                        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: m.sortAscending)
-                    Text("\(m.sortField.rawValue): \(m.sortAscending ? ascendingLabel : descendingLabel)")
-                }
-                .font(.system(size: 12)).foregroundStyle(Theme.secondary)
-            }
-            .buttonStyle(.plain)
-            .help("Click to reverse the order")
+            SortMenu(field: m.sortField, ascending: m.sortAscending) { m.setSort($0, ascending: $1) }
             if gridMode {
                 Slider(value: $thumbSize, in: 100...260).frame(width: 90).controlSize(.small).help("Thumbnail size")
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 6)
+        .padding(.horizontal, Page.margin).padding(.vertical, 4)
         .animation(.easeInOut(duration: 0.2), value: gridMode)
         .animation(.spring(response: 0.32, dampingFraction: 0.8), value: m.mediaFilter)
     }
 
     private var emptyState: some View {
-        let unfiltered = m.searchText.isEmpty && m.mediaFilter == .all && m.dateRange == nil && m.minBytes == 0
-        return VStack(spacing: 10) {
-            Spacer()
-            Image(systemName: unfiltered ? "photo.on.rectangle.angled" : "magnifyingglass")
-                .font(.system(size: 44)).foregroundStyle(Theme.faint)
-            Text(unfiltered ? "This group is empty" : "Nothing matches").font(.title3.weight(.semibold)).foregroundStyle(Theme.text)
+        let unfiltered = m.searchText.isEmpty && m.mediaFilter == .all && m.dateRange == nil && m.minBytes == 0 && !m.onlyNew
+        let allCopied = m.onlyNew && m.searchText.isEmpty && m.mediaFilter == .all && m.dateRange == nil && m.minBytes == 0
+        return EmptyPage(symbol: allCopied ? "checkmark.circle" : (unfiltered ? "photo.on.rectangle.angled" : "magnifyingglass"), title: allCopied ? "Everything here is copied" : (unfiltered ? "This group is empty" : "Nothing matches"),
+                         text: allCopied ? "Every item in this group has a copy in a folder that is connected now."
+                             : (unfiltered ? "Items added to it on your \(m.deviceKind) show up here." : "No item fits this search and these filters.")) {
             if !unfiltered {
-                Button("Clear Filters") { m.searchText = ""; m.mediaFilter = .all; m.dateRange = nil; m.minBytes = 0 }.buttonStyle(SoftButtonStyle())
+                Button(allCopied ? "Show Everything" : "Clear Filters") { m.searchText = ""; m.mediaFilter = .all; m.dateRange = nil; m.minBytes = 0; m.onlyNew = false }.buttonStyle(SoftButtonStyle())
             }
-            Spacer()
         }
-        .frame(maxWidth: .infinity)
+    }
+}
+
+/// What a list is sorted by, and which way: groups and the file browser.
+struct SortMenu<Field: SortOption>: View {
+    let field: Field
+    let ascending: Bool
+    let set: (Field, Bool) -> Void
+    var body: some View {
+        Menu {
+            Picker("Sort by", selection: Binding(get: { field }, set: { if $0 != field { set($0, $0.startsAscending) } })) {
+                ForEach(Field.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.inline)
+            Picker("Order", selection: Binding(get: { ascending }, set: { set(field, $0) })) {
+                Text(field.ascendingLabel).tag(true)
+                Text(field.descendingLabel).tag(false)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Text("\(field.rawValue): \(ascending ? field.ascendingLabel : field.descendingLabel)").font(.system(size: 12))
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .help("Choose what to sort by, and the order")
     }
 }
 
@@ -227,10 +202,10 @@ struct ActionBar: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 11)
-        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Theme.bgDeep.opacity(liquidGlass ? 0.6 : 0)))
+        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Theme.surface.opacity(liquidGlass ? 0.86 : 0)))
         .glassSurface(RoundedRectangle(cornerRadius: 26, style: .continuous), fallback: Theme.surface.opacity(0.97))
         .shadow(color: .black.opacity(liquidGlass ? 0 : 0.4), radius: 18, y: 6)
-        .padding(.horizontal, 14).padding(.bottom, 12).padding(.top, 6)
+        .padding(.horizontal, Page.margin - 8).padding(.bottom, 12).padding(.top, 6)
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: m.isExporting)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: m.selectedIDs.isEmpty)
     }

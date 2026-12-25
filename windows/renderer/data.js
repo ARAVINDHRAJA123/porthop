@@ -9,12 +9,14 @@ function dataView(kind) {
   const body = h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column' });
   const loading = (t) => body.replaceChildren(h('div', { class: 'center' }, h('div', { class: 'spinner' }), h('div', { class: 'dim' }, t)));
   const load = async (password) => {
+    clearSetback('data');
     loading(password ? 'Unlocking the backup… this takes a few seconds.' : 'Reading the backup…');
     const r = await api.call('data:open', { kind, password });
     if (r.source) source.textContent = `${r.source}. Nothing in it is changed.`;
     if (r.needsPassword) return askPassword(r.wrongPassword);
     if (r.note || !r.groups.length) return body.replaceChildren(h('div', { class: 'center' }, h('div', { class: 'hero', style: 'animation:none;width:70px;height:70px;border-radius:20px;opacity:.5' }, icon('box')),
-      h('div', { class: 'dim', style: 'max-width:480px;font-size:16px' }, r.note || 'Nothing to show.'), h('button', { class: 'btn', onclick: () => go('nav_backup') }, icon('clock'), 'Open Backups')));
+      h('div', { class: 'dim', style: 'max-width:480px;font-size:16px' }, r.note || 'Nothing to show.'), h('div', { style: 'display:flex;gap:10px' }, h('button', { class: 'btn primary', onclick: () => go('nav_backup') }, icon('clock'), 'Open Backups'),
+        h('button', { class: 'btn', onclick: () => load(null) }, icon('refresh'), 'Try Again'))));
     draw(r.groups);
   };
   const askPassword = (wrong) => {
@@ -33,16 +35,29 @@ function dataView(kind) {
     const rowSearch = h('input', { class: 'rowsearch', placeholder: 'Search', oninput: () => filter() });
     const holder = h('div', { style: 'flex:1;min-height:0;display:flex;flex-direction:column' });
     let table = null;
-    const copyBtn = h('button', { class: 'btn primary', disabled: true, onclick: async () => {
-      const folder = await api.call('pick:folder', 'Choose where to copy'); if (!folder) return;
-      msg.textContent = 'Copying…';
-      const r = await api.call('data:extract', { id: current.id, rows: [...table.selected], folder });
-      msg.textContent = r.written === r.total ? `Copied ${plural(r.written, 'file')}.` : `Copied ${r.written} of ${r.total}. The rest could not be copied.`;
+    // Runs a save into the chosen folder. What it couldn't write is shown with its steps, and tried again in the same folder.
+    const into = (question, during, run) => async () => { const folder = await api.call('pick:folder', question); if (folder) attempt(folder, during, run); };
+    const attempt = async (folder, during, run) => {
+      clearSetback('data');
+      msg.textContent = during;
+      let r;
+      try { r = await run(folder); } catch { r = { problem: 'It could not be saved there.' }; }
+      msg.textContent = r.problem ? '' : r.text;
+      if (r.problem) stuck('data', r.problem, { cause: (await api.call('space', folder) ?? Infinity) < 5e6 ? 'space' : 'saving', needsDevice: false, retry: () => attempt(folder, during, run) });
+    };
+    const copyBtn = h('button', { class: 'btn primary', disabled: true, onclick: () => {
+      const id = current.id, rows = [...table.selected];
+      into('Choose where to copy', 'Copying…', async (folder) => {
+        const r = await api.call('data:extract', { id, rows, folder });
+        return r.written === r.total ? { text: `Copied ${plural(r.written, 'file')}.` } : { problem: `Copied ${r.written} of ${r.total}. The rest are not in this backup or could not be saved.` };
+      })();
     } }, icon('down'), 'Copy to Computer…');
-    const save = async (everything) => {
-      const folder = await api.call('pick:folder', 'Choose where to save'); if (!folder) return;
-      const r = await api.call('data:save', { id: current.id, all: everything, folder });
-      msg.textContent = r.written === r.total ? `Saved ${plural(r.written, 'spreadsheet file')}.` : `Saved ${r.written} of ${r.total}. The rest could not be written.`;
+    const save = (everything) => {
+      const id = current.id;
+      into('Choose where to save', 'Saving…', async (folder) => {
+        const r = await api.call('data:save', { id, all: everything, folder });
+        return r.written === r.total ? { text: `Saved ${plural(r.written, 'spreadsheet file')}.` } : { problem: `Saved ${r.written} of ${r.total}. The rest could not be written.` };
+      })();
     };
     const filter = () => {
       const q = rowSearch.value.trim().toLowerCase();
@@ -68,24 +83,25 @@ function dataView(kind) {
       h('button', { class: 'g' + (current && current.id === g.id ? ' on' : ''), 'data-id': g.id, onclick: () => pick(g) }, h('div', {}, h('b', {}, g.title), g.subtitle && g.subtitle !== g.title ? h('small', {}, g.subtitle) : null), h('i', {}, count(g.count)))));
     drawGroups('');
     if (!FILE_KINDS.includes(kind)) msg.textContent = 'Save as a spreadsheet file that opens in Excel.';
-    const ask = async (title) => api.call('pick:folder', title);
+    // `r.error` is a rule (part of Pro, say), not something that trying again can fix.
+    const chat = (question, during, name, done, failed) => () => { const id = current.id; into(question, during, async (folder) => {
+      const r = await api.call(name, { id, folder });
+      return r && r.error ? { text: r.error } : done(r) ? { text: done(r) } : { problem: failed };
+    })(); };
     const chatMenu = h('button', { class: 'btn', title: 'Web pages open in any browser with the chat\'s photos and files; PDFs are ready to print or share', onclick: (e) => popover(e.currentTarget, [
-      ['This chat as a web page…', 'globe', async () => { const folder = await ask('Choose where to save the page'); if (!folder) return; msg.textContent = 'Saving…';
-        const r = await api.call('data:page', { id: current.id, folder }); msg.textContent = r && r.error ? r.error : !r || !r.page ? 'The page could not be written to that folder.' : r.attachments ? 'Saved, with its attachments that are in the backup.' : 'Saved.'; }],
-      ['This chat as a PDF…', 'pdf', async () => { const folder = await ask('Choose where to save the PDF'); if (!folder) return; msg.textContent = 'Making the PDF…';
-        const r = await api.call('data:pdf', { id: current.id, folder }); msg.textContent = r && r.error ? r.error : r ? 'Saved as a PDF.' : 'The PDF could not be made.'; }],
-      ['Every chat as web pages…', 'chats', async () => { const folder = await ask('Choose where to save the chats'); if (!folder) return; msg.textContent = `Saving ${plural(groups.length, 'chat')}…`;
-        const r = await api.call('data:allChats', { folder }); msg.textContent = r && r.error ? r.error : r ? `Saved ${plural(r.saved, 'chat')}.` : 'The chats could not be saved.'; }]]) }, icon('chats'), state.pro ? 'Save Chat As' : 'Save Chat As (Pro)');
+      ['This chat as a web page…', 'globe', chat('Choose where to save the page', 'Saving…', 'data:page', (r) => r && r.page && (r.attachments ? 'Saved, with its attachments that are in the backup.' : 'Saved.'), 'The page could not be written to that folder.')],
+      ['This chat as a PDF…', 'pdf', chat('Choose where to save the PDF', 'Making the PDF…', 'data:pdf', (r) => r && 'Saved as a PDF.', 'The PDF could not be made.')],
+      ['Every chat as web pages…', 'chats', chat('Choose where to save the chats', `Saving ${plural(groups.length, 'chat')}…`, 'data:allChats', (r) => r && r.saved && `Saved ${plural(r.saved, 'chat')}.`, 'The chats could not be saved.')]]) }, icon('chats'), state.pro ? 'Save Chat As' : 'Save Chat As (Pro)');
     const standard = kind === 'contacts' || kind === 'calendar' ? h('button', { class: 'btn', title: kind === 'contacts' ? 'One .vcf file that Contacts, Outlook, Gmail and Android can import' : 'One .ics file for Calendar, Outlook or Google Calendar',
-      onclick: async () => { const folder = await ask('Choose where to save'); if (!folder) return; const r = await api.call('data:standard', { folder }); msg.textContent = r ? `Saved ${r.split(/[\\/]/).pop()}.` : 'Nothing to save.'; } },
+      onclick: into('Choose where to save', 'Saving…', async (folder) => { const r = await api.call('data:standard', { folder }); return { text: r ? `Saved ${r.split(/[\\/]/).pop()}.` : 'Nothing to save.' }; }) },
       icon(kind === 'contacts' ? 'contact' : 'event'), kind === 'contacts' ? 'Save as vCard…' : 'Save as Calendar File…') : null;
-    const copyAll = kind === 'photos' || kind === 'voiceMemos' ? h('button', { class: 'btn', onclick: async () => {
-      const folder = await ask('Choose where to copy'); if (!folder) return; msg.textContent = 'Copying…';
-      const r = await api.call('data:extractAll', { folder }); msg.textContent = r ? `Copied ${r.written} of ${r.total} ${kind === 'voiceMemos' ? 'recordings' : 'files'}.` : 'Nothing was copied.'; } }, 'Copy All…') : null;
+    const copyAll = kind === 'photos' || kind === 'voiceMemos' ? h('button', { class: 'btn', onclick: into('Choose where to copy', 'Copying…', async (folder) => {
+      const r = await api.call('data:extractAll', { folder });
+      return r && (r.written || !r.total) ? { text: `Copied ${r.written} of ${r.total} ${kind === 'voiceMemos' ? 'recordings' : 'files'}.` } : { problem: 'Nothing could be copied to that folder.' }; }) }, 'Copy All…') : null;
     body.replaceChildren(h('div', { class: 'split' },
       groups.length > 1 ? h('div', { class: 'groups' }, h('input', { placeholder: `Find in ${count(groups.length)} ${kind === 'files' ? 'areas' : kind === 'photos' ? 'folders' : kind === 'messages' || kind === 'whatsapp' ? 'conversations' : 'lists'}`, oninput: (e) => drawGroups(e.target.value.trim().toLowerCase()) }), glist) : null,
       h('div', { class: 'rows-pane' }, h('div', { class: 'rows-head' }, rowSearch, shown), holder)),
-    h('div', { class: 'actionbar' }, msg, FILE_KINDS.includes(kind) ? [copyAll, copyBtn] : [groups.length > 1 ? h('button', { class: 'btn', onclick: () => save(true) }, 'Save All…') : null,
+    setbackSlot('data'), h('div', { class: 'actionbar' }, msg, FILE_KINDS.includes(kind) ? [copyAll, copyBtn] : [groups.length > 1 ? h('button', { class: 'btn', onclick: () => save(true) }, 'Save All…') : null,
       kind === 'messages' || kind === 'whatsapp' ? chatMenu : null, standard, h('button', { class: 'btn primary', onclick: () => save(false) }, icon('down'), 'Save This…')]));
     pick(groups[0]);
   };

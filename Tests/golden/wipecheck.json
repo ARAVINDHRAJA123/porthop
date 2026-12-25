@@ -1,0 +1,1157 @@
+[
+ {
+  "name": "iPhone, new phone not chosen yet",
+  "check": {
+   "format": 1,
+   "old": {
+    "id": "aaaaaaaaaaaaaaaa",
+    "name": "Asha's iPhone",
+    "kind": "ios",
+    "noun": "iPhone",
+    "model": "iPhone 14",
+    "os": "iOS 27.2",
+    "read": "2026-12-20T10:00:00Z",
+    "cloudPhotos": 20,
+    "findMy": true,
+    "photos": 300,
+    "apps": [
+     {
+      "id": "com.google.Authenticator",
+      "name": "Authenticator"
+     },
+     {
+      "id": "net.whatsapp.WhatsApp",
+      "name": "WhatsApp"
+     },
+     {
+      "id": "com.phonepe.PhonePeApp",
+      "name": "PhonePe"
+     },
+     {
+      "id": "com.google.paisa",
+      "name": "Google Pay"
+     },
+     {
+      "id": "com.dreamplug.cred",
+      "name": "CRED"
+     },
+     {
+      "id": "com.example.mybank",
+      "name": "MyBank"
+     },
+     {
+      "id": "com.example.cupid",
+      "name": "Cupid"
+     },
+     {
+      "id": "com.example.game",
+      "name": "Game"
+     }
+    ]
+   },
+   "done": {
+    "app:cred": "2026-12-20T12:00:00Z"
+   }
+  },
+  "expect": {
+   "left": 9,
+   "lose": 4,
+   "total": 10,
+   "title": "9 things to do before you wipe Asha's iPhone",
+   "detail": "4 of them could be gone for good if you wiped it now.",
+   "other": null,
+   "sections": [
+    {
+     "id": "phone",
+     "blocks": [
+      {
+       "how": "300 are on this iPhone. Another 20 are only in iCloud, and wiping the iPhone doesn't touch those. Copy them to a drive or this computer, or check on the new phone that they arrived.",
+       "link": null,
+       "items": [
+        [
+         "phone:photos",
+         "Photos and videos",
+         "todo",
+         "lose",
+         "-",
+         "",
+         "nav_home"
+        ]
+       ]
+      },
+      {
+       "how": null,
+       "link": null,
+       "items": [
+        [
+         "phone:backup",
+         "Full backup",
+         "todo",
+         "lose",
+         "-",
+         "",
+         "nav_backup"
+        ]
+       ]
+      },
+      {
+       "how": "Move the SIM or eSIM to the new phone, then check that it gets a call and a text there. Banks, WhatsApp and sign-in codes all need it.",
+       "link": null,
+       "items": [
+        [
+         "phone:sim",
+         "Your phone number",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "Sign in to it on the new phone. Until you do, its sign-in codes may only go to this iPhone.",
+       "link": null,
+       "items": [
+        [
+         "phone:account",
+         "Apple Account",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "codes",
+     "blocks": [
+      {
+       "how": "On the old phone, open the menu and choose Transfer accounts › Export, then scan the QR code with Google Authenticator on the new phone. If the app is signed in to a Google Account, signing in on the new phone brings the codes over. Check that one code works before you wipe.",
+       "link": "https://support.google.com/accounts/answer/1066447",
+       "items": [
+        [
+         "app:google-authenticator",
+         "Google Authenticator",
+         "todo",
+         "lose",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "chats",
+     "blocks": [
+      {
+       "how": "On the old iPhone, in WhatsApp's settings: Chats › Transfer Chats to iPhone. Do it before you set up WhatsApp on the new one, with both phones on Wi-Fi and the same number.",
+       "link": "https://faq.whatsapp.com/209942271778103/",
+       "items": [
+        [
+         "app:whatsapp",
+         "WhatsApp",
+         "todo",
+         "lose",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "money",
+     "blocks": [
+      {
+       "how": "If you use UPI Lite, turn it off in the app on this phone first: that sends its balance back to your bank, and the balance doesn't move to a new phone. After that, put your bank-linked SIM in the new phone, verify the number in the app there and make one small payment.",
+       "link": "https://www.npci.org.in/product/upi/upi-lite",
+       "items": [
+        [
+         "app:google-pay",
+         "Google Pay",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ],
+        [
+         "app:phonepe",
+         "PhonePe",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ],
+        [
+         "app:cred",
+         "CRED",
+         "done",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "This looks like a bank or payment app. Set it up on the new phone while the old one still works.",
+       "link": null,
+       "items": [
+        [
+         "guess:com.example.mybank",
+         "MyBank",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "steps": [
+    [
+     "Unpair your Apple Watch, if you have one",
+     "Do it in the Watch app on this iPhone. That also backs the watch up."
+    ],
+    [
+     "Erase it from Settings",
+     "Settings › General › Transfer or Reset iPhone › Erase All Content and Settings. Find My is on, so it asks for your Apple Account password. Entering it takes the lock off: without that, the next owner can't use the iPhone. If it asks about an eSIM, erase it only if your number already works on the new phone."
+    ],
+    [
+     "Take it off your account",
+     "At account.apple.com, open Devices and remove this iPhone."
+    ]
+   ]
+  }
+ },
+ {
+  "name": "iPhone to Android, new phone read",
+  "check": {
+   "format": 1,
+   "old": {
+    "id": "aaaaaaaaaaaaaaaa",
+    "name": "Asha's iPhone",
+    "kind": "ios",
+    "noun": "iPhone",
+    "model": "iPhone 14",
+    "os": "iOS 27.2",
+    "read": "2026-12-20T10:00:00Z",
+    "cloudPhotos": 0,
+    "findMy": false,
+    "photos": 300,
+    "inVault": 120,
+    "apps": [
+     {
+      "id": "com.google.Authenticator",
+      "name": "Authenticator"
+     },
+     {
+      "id": "net.whatsapp.WhatsApp",
+      "name": "WhatsApp"
+     },
+     {
+      "id": "com.markmcguill.strongbox",
+      "name": "Strongbox"
+     },
+     {
+      "id": "com.yourcompany.PPClient",
+      "name": "PayPal"
+     },
+     {
+      "id": "com.example.totpmaker",
+      "name": "Codes"
+     },
+     {
+      "id": "com.example.game",
+      "name": "Game"
+     }
+    ]
+   },
+   "new": {
+    "id": "bbbbbbbbbbbbbbbb",
+    "name": "Galaxy S26",
+    "kind": "android",
+    "noun": "phone",
+    "model": "Samsung Galaxy S26",
+    "os": "Android 16",
+    "read": "2026-12-20T11:00:00Z",
+    "cloudPhotos": 0,
+    "photos": 250,
+    "apps": [
+     {
+      "id": "com.whatsapp",
+      "name": "WhatsApp"
+     },
+     {
+      "id": "com.example.other",
+      "name": "com.example.other"
+     }
+    ]
+   },
+   "done": {
+    "phone:sim": "2026-12-20T12:00:00Z",
+    "app:whatsapp": "2026-12-20T12:00:00Z"
+   }
+  },
+  "expect": {
+   "left": 7,
+   "lose": 5,
+   "total": 9,
+   "title": "7 things to do before you wipe Asha's iPhone",
+   "detail": "5 of them could be gone for good if you wiped it now.",
+   "other": null,
+   "sections": [
+    {
+     "id": "phone",
+     "blocks": [
+      {
+       "how": "300 are on this iPhone, and 120 of them are in your Vault. The new phone has 250, 50 fewer than this one. Copy them to a drive or this computer, or check on the new phone that they arrived.",
+       "link": null,
+       "items": [
+        [
+         "phone:photos",
+         "Photos and videos",
+         "todo",
+         "lose",
+         "-",
+         "180 not in your Vault",
+         "nav_home"
+        ]
+       ]
+      },
+      {
+       "how": null,
+       "link": null,
+       "items": [
+        [
+         "phone:backup",
+         "Full backup",
+         "todo",
+         "lose",
+         "-",
+         "",
+         "nav_backup"
+        ]
+       ]
+      },
+      {
+       "how": "Move the SIM or eSIM to the new phone, then check that it gets a call and a text there. Banks, WhatsApp and sign-in codes all need it.",
+       "link": null,
+       "items": [
+        [
+         "phone:sim",
+         "Your phone number",
+         "done",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "Sign in to it on another device or on the web, and add a phone number or email it can reach you on. Until you do, its sign-in codes may only go to this iPhone.",
+       "link": null,
+       "items": [
+        [
+         "phone:account",
+         "Apple Account",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "codes",
+     "blocks": [
+      {
+       "how": "On the old phone, open the menu and choose Transfer accounts › Export, then scan the QR code with Google Authenticator on the new phone. If the app is signed in to a Google Account, signing in on the new phone brings the codes over. Check that one code works before you wipe.",
+       "link": "https://support.google.com/accounts/answer/1066447",
+       "items": [
+        [
+         "app:google-authenticator",
+         "Google Authenticator",
+         "todo",
+         "lose",
+         "no",
+         "Not on the new phone yet",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "This looks like an app that makes sign-in codes. Move its accounts to the new phone, or set each one up again, before you wipe.",
+       "link": null,
+       "items": [
+        [
+         "guess:com.example.totpmaker",
+         "Codes",
+         "todo",
+         "lose",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "chats",
+     "blocks": [
+      {
+       "how": "On the iPhone, in WhatsApp's settings: Chats › Transfer chat history › Transfer to Android, then scan the code on the new phone. Do it before you use WhatsApp there: chats can't be added later. An iCloud backup won't open on Android.",
+       "link": "https://faq.whatsapp.com/1295296267926284",
+       "items": [
+        [
+         "app:whatsapp",
+         "WhatsApp",
+         "done",
+         "lose",
+         "yes",
+         "Installed on the new phone",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "passwords",
+     "blocks": [
+      {
+       "how": "The password file may be only on this phone. Copy the .kdbx file (and key file, if you use one) off it, open it on the new phone and check that it unlocks.",
+       "link": null,
+       "items": [
+        [
+         "app:strongbox",
+         "Strongbox",
+         "todo",
+         "lose",
+         "-",
+         "Not made for Android",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "money",
+     "blocks": [
+      {
+       "how": "Sign in on the new phone while the old one still works: many banks ask the old phone to approve the new one.",
+       "link": null,
+       "items": [
+        [
+         "app:paypal",
+         "PayPal",
+         "todo",
+         "redo",
+         "no",
+         "Not on the new phone yet",
+         ""
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "steps": [
+    [
+     "Unpair your Apple Watch, if you have one",
+     "Do it in the Watch app on this iPhone. That also backs the watch up."
+    ],
+    [
+     "Turn off iMessage",
+     "It's in Settings, under Messages. Otherwise texts from people with iPhones may keep going to Apple instead of your new phone."
+    ],
+    [
+     "Erase it from Settings",
+     "Settings › General › Transfer or Reset iPhone › Erase All Content and Settings. Find My is already off, so the next owner can set it up. If it asks about an eSIM, erase it only if your number already works on the new phone."
+    ],
+    [
+     "Take it off your account",
+     "At account.apple.com, open Devices and remove this iPhone."
+    ]
+   ]
+  }
+ },
+ {
+  "name": "Android to Android, photos all in the vault",
+  "check": {
+   "format": 1,
+   "old": {
+    "id": "bbbbbbbbbbbbbbbb",
+    "name": "Galaxy S26",
+    "kind": "android",
+    "noun": "phone",
+    "model": "Samsung Galaxy S26",
+    "os": "Android 16",
+    "read": "2026-12-20T11:00:00Z",
+    "cloudPhotos": 0,
+    "accounts": 2,
+    "photos": 40,
+    "inVault": 40,
+    "apps": [
+     {
+      "id": "com.phonepe.app",
+      "name": "PhonePe"
+     },
+     {
+      "id": "com.samsung.android.app.notes",
+      "name": "Samsung Notes"
+     },
+     {
+      "id": "com.x8bit.bitwarden",
+      "name": "Bitwarden"
+     },
+     {
+      "id": "com.example.oldbank",
+      "name": "com.example.oldbank"
+     },
+     {
+      "id": "com.example.game",
+      "name": "com.example.game"
+     }
+    ]
+   },
+   "new": {
+    "id": "cccccccccccccccc",
+    "name": "Pixel 11",
+    "kind": "android",
+    "noun": "phone",
+    "model": "Samsung Galaxy S26",
+    "os": "Android 16",
+    "read": "2026-12-20T11:00:00Z",
+    "cloudPhotos": 0,
+    "photos": 41,
+    "apps": [
+     {
+      "id": "com.phonepe.app",
+      "name": "PhonePe"
+     }
+    ]
+   },
+   "done": {}
+  },
+  "expect": {
+   "left": 7,
+   "lose": 3,
+   "total": 8,
+   "title": "7 things to do before you wipe Galaxy S26",
+   "detail": "3 of them could be gone for good if you wiped it now.",
+   "other": [
+    "com.example.game"
+   ],
+   "sections": [
+    {
+     "id": "phone",
+     "blocks": [
+      {
+       "how": "Every one of the 40 on this phone is in your Vault. The new phone has 41.",
+       "link": null,
+       "items": [
+        [
+         "phone:photos",
+         "Photos and videos",
+         "verified",
+         "lose",
+         "-",
+         "In your Vault",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "Look through Download, Documents and Recordings in Files, and copy out what you want to keep.",
+       "link": null,
+       "items": [
+        [
+         "phone:files",
+         "Downloads and other files",
+         "todo",
+         "lose",
+         "-",
+         "",
+         "nav_files"
+        ]
+       ]
+      },
+      {
+       "how": "Move the SIM or eSIM to the new phone, then check that it gets a call and a text there. Banks, WhatsApp and sign-in codes all need it.",
+       "link": null,
+       "items": [
+        [
+         "phone:sim",
+         "Your phone number",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "Sign in to it on the new phone. Until you do, its sign-in codes may only go to this phone.",
+       "link": null,
+       "items": [
+        [
+         "phone:account",
+         "Google Account",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "passwords",
+     "blocks": [
+      {
+       "how": "Sign in on the new phone with your master password and check that a password opens. Do this while you can still read the old one.",
+       "link": null,
+       "items": [
+        [
+         "app:bitwarden",
+         "Bitwarden",
+         "todo",
+         "lose",
+         "no",
+         "Not on the new phone yet",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "files",
+     "blocks": [
+      {
+       "how": "Notes stay on this phone unless you sync them with your Samsung account. Turn on sync or use Smart Switch, or export the notes you need as PDFs.",
+       "link": null,
+       "items": [
+        [
+         "app:samsung-notes",
+         "Samsung Notes",
+         "todo",
+         "lose",
+         "no",
+         "Not on the new phone yet",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "money",
+     "blocks": [
+      {
+       "how": "If you use UPI Lite, turn it off in the app on this phone first: that sends its balance back to your bank, and the balance doesn't move to a new phone. After that, put your bank-linked SIM in the new phone, verify the number in the app there and make one small payment.",
+       "link": "https://www.npci.org.in/product/upi/upi-lite",
+       "items": [
+        [
+         "app:phonepe",
+         "PhonePe",
+         "todo",
+         "redo",
+         "yes",
+         "Installed on the new phone",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "This looks like a bank or payment app. Set it up on the new phone while the old one still works.",
+       "link": null,
+       "items": [
+        [
+         "guess:com.example.oldbank",
+         "com.example.oldbank",
+         "todo",
+         "redo",
+         "no",
+         "Not on the new phone yet",
+         ""
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "steps": [
+    [
+     "Take out the SIM and memory card",
+     "A memory card isn't always erased with the phone."
+    ],
+    [
+     "Remove your accounts",
+     "It has 2 Google accounts. Remove each one in Settings, under Accounts. If one is left on, the phone can ask its next owner for your password. On a Samsung or Xiaomi phone, sign out of that account too."
+    ],
+    [
+     "Erase it from Settings",
+     "Settings › System › Reset options › Erase all data. On a Samsung: Settings › General management › Reset › Factory data reset."
+    ],
+    [
+     "Take it off your account",
+     "At myaccount.google.com, open Security › Your devices and sign the old phone out."
+    ]
+   ]
+  }
+ },
+ {
+  "name": "Android to iPhone, only codes and an unreadable library",
+  "check": {
+   "format": 1,
+   "old": {
+    "id": "bbbbbbbbbbbbbbbb",
+    "name": "Galaxy S26",
+    "kind": "android",
+    "noun": "phone",
+    "model": "Samsung Galaxy S26",
+    "os": "Android 16",
+    "read": "2026-12-20T11:00:00Z",
+    "cloudPhotos": 0,
+    "accounts": 0,
+    "apps": [
+     {
+      "id": "com.beemdevelopment.aegis",
+      "name": "Aegis"
+     },
+     {
+      "id": "com.whatsapp",
+      "name": "WhatsApp"
+     },
+     {
+      "id": "org.toshi",
+      "name": "Coinbase Wallet"
+     },
+     {
+      "id": "com.ledger.live",
+      "name": "Ledger Wallet"
+     }
+    ]
+   },
+   "newKind": "ios",
+   "done": {}
+  },
+  "expect": {
+   "left": 8,
+   "lose": 5,
+   "total": 8,
+   "title": "8 things to do before you wipe Galaxy S26",
+   "detail": "5 of them could be gone for good if you wiped it now.",
+   "other": null,
+   "sections": [
+    {
+     "id": "phone",
+     "blocks": [
+      {
+       "how": "PortHop couldn't read the photo library. Unlock the phone and read it again, or check yourself that your photos are somewhere else.",
+       "link": null,
+       "items": [
+        [
+         "phone:photos",
+         "Photos and videos",
+         "todo",
+         "lose",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "Look through Download, Documents and Recordings in Files, and copy out what you want to keep.",
+       "link": null,
+       "items": [
+        [
+         "phone:files",
+         "Downloads and other files",
+         "todo",
+         "lose",
+         "-",
+         "",
+         "nav_files"
+        ]
+       ]
+      },
+      {
+       "how": "Move the SIM or eSIM to the new phone, then check that it gets a call and a text there. Banks, WhatsApp and sign-in codes all need it.",
+       "link": null,
+       "items": [
+        [
+         "phone:sim",
+         "Your phone number",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "Sign in to it on another device or on the web, and add a phone number or email it can reach you on. Until you do, its sign-in codes may only go to this phone.",
+       "link": null,
+       "items": [
+        [
+         "phone:account",
+         "Google Account",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "codes",
+     "blocks": [
+      {
+       "how": "Aegis is Android only. Export the vault and import it into an authenticator on the iPhone that reads Aegis files, or set up each account again.",
+       "link": null,
+       "items": [
+        [
+         "app:aegis",
+         "Aegis",
+         "todo",
+         "lose",
+         "-",
+         "Not made for iPhone",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "chats",
+     "blocks": [
+      {
+       "how": "On the Android phone, in WhatsApp's settings: Chats › Transfer chats › Transfer to iPhone, then scan the code. Do it before you use WhatsApp there: chats can't be added later. A Google backup won't open on an iPhone.",
+       "link": "https://faq.whatsapp.com/686469079565350",
+       "items": [
+        [
+         "app:whatsapp",
+         "WhatsApp",
+         "todo",
+         "lose",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "id": "wallets",
+     "blocks": [
+      {
+       "how": "Find the secret recovery phrase in the app's security settings and write it on paper. Restore the wallet on the new phone with it and check the balance. If the phone is wiped without the phrase, the money is gone.",
+       "link": null,
+       "items": [
+        [
+         "app:coinbase-wallet",
+         "Coinbase Wallet",
+         "todo",
+         "lose",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "The keys are on the Ledger device, not on the phone. Install the app on the new phone and connect the Ledger once to check.",
+       "link": null,
+       "items": [
+        [
+         "app:ledger",
+         "Ledger Wallet",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "steps": [
+    [
+     "Take out the SIM and memory card",
+     "A memory card isn't always erased with the phone."
+    ],
+    [
+     "Remove your accounts",
+     "PortHop found no Google account on it, so there may be nothing to remove. If one is left on, the phone can ask its next owner for your password. On a Samsung or Xiaomi phone, sign out of that account too."
+    ],
+    [
+     "Erase it from Settings",
+     "Settings › System › Reset options › Erase all data. On a Samsung: Settings › General management › Reset › Factory data reset."
+    ],
+    [
+     "Take it off your account",
+     "At myaccount.google.com, open Security › Your devices and sign the old phone out."
+    ]
+   ]
+  }
+ },
+ {
+  "name": "iPad, nothing left",
+  "check": {
+   "format": 1,
+   "old": {
+    "id": "aaaaaaaaaaaaaaaa",
+    "name": "Study iPad",
+    "kind": "ios",
+    "noun": "iPad",
+    "model": "iPhone 14",
+    "os": "iOS 27.2",
+    "read": "2026-12-20T10:00:00Z",
+    "cloudPhotos": 0,
+    "photos": 0,
+    "backup": "2026-12-21T09:00:00Z",
+    "apps": [
+     {
+      "id": "com.example.game",
+      "name": "Game"
+     }
+    ]
+   },
+   "done": {
+    "phone:sim": "2026-12-20T12:00:00Z",
+    "phone:account": "2026-12-20T12:00:00Z"
+   }
+  },
+  "expect": {
+   "left": 0,
+   "lose": 0,
+   "total": 4,
+   "title": "Nothing left on this list",
+   "detail": "PortHop can't see inside your apps, so for those it goes by your ticks. Look through Study iPad once more, then follow the steps at the end.",
+   "other": null,
+   "sections": [
+    {
+     "id": "phone",
+     "blocks": [
+      {
+       "how": "There are none on this iPad.",
+       "link": null,
+       "items": [
+        [
+         "phone:photos",
+         "Photos and videos",
+         "verified",
+         "lose",
+         "-",
+         "None on the iPad",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": null,
+       "link": null,
+       "items": [
+        [
+         "phone:backup",
+         "Full backup",
+         "verified",
+         "lose",
+         "-",
+         "Finished",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "Move the SIM or eSIM to the new phone, then check that it gets a call and a text there. Banks, WhatsApp and sign-in codes all need it.",
+       "link": null,
+       "items": [
+        [
+         "phone:sim",
+         "Your phone number",
+         "done",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "Sign in to it on the new phone. Until you do, its sign-in codes may only go to this iPad.",
+       "link": null,
+       "items": [
+        [
+         "phone:account",
+         "Apple Account",
+         "done",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "steps": [
+    [
+     "Erase it from Settings",
+     "Settings › General › Transfer or Reset iPad › Erase All Content and Settings. If Find My is on, it asks for your Apple Account password. Entering it takes the lock off, so the next owner can use the iPad. If it asks about an eSIM, erase it only if your number already works on the new phone."
+    ],
+    [
+     "Take it off your account",
+     "At account.apple.com, open Devices and remove this iPad."
+    ]
+   ]
+  }
+ },
+ {
+  "name": "iPhone, one easy thing left, old backup",
+  "check": {
+   "format": 1,
+   "old": {
+    "id": "aaaaaaaaaaaaaaaa",
+    "name": "Asha's iPhone",
+    "kind": "ios",
+    "noun": "iPhone",
+    "model": "iPhone 14",
+    "os": "iOS 27.2",
+    "read": "2026-12-20T10:00:00Z",
+    "cloudPhotos": 1,
+    "photos": 1,
+    "backup": "2026-12-01T09:00:00Z",
+    "apps": []
+   },
+   "done": {
+    "phone:photos": "2026-12-20T12:00:00Z",
+    "phone:backup": "2026-12-20T12:00:00Z",
+    "phone:sim": "2026-12-20T12:00:00Z"
+   }
+  },
+  "expect": {
+   "left": 1,
+   "lose": 0,
+   "total": 4,
+   "title": "1 thing to do before you wipe Asha's iPhone",
+   "detail": "This can be set up again later, but it is easier while this iPhone still works.",
+   "other": null,
+   "sections": [
+    {
+     "id": "phone",
+     "blocks": [
+      {
+       "how": "1 is on this iPhone. Another 1 is only in iCloud, and wiping the iPhone doesn't touch it. Copy them to a drive or this computer, or check on the new phone that they arrived.",
+       "link": null,
+       "items": [
+        [
+         "phone:photos",
+         "Photos and videos",
+         "done",
+         "lose",
+         "-",
+         "",
+         "nav_home"
+        ]
+       ]
+      },
+      {
+       "how": null,
+       "link": null,
+       "items": [
+        [
+         "phone:backup",
+         "Full backup",
+         "done",
+         "lose",
+         "-",
+         "",
+         "nav_backup"
+        ]
+       ]
+      },
+      {
+       "how": "Move the SIM or eSIM to the new phone, then check that it gets a call and a text there. Banks, WhatsApp and sign-in codes all need it.",
+       "link": null,
+       "items": [
+        [
+         "phone:sim",
+         "Your phone number",
+         "done",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      },
+      {
+       "how": "Sign in to it on the new phone. Until you do, its sign-in codes may only go to this iPhone.",
+       "link": null,
+       "items": [
+        [
+         "phone:account",
+         "Apple Account",
+         "todo",
+         "redo",
+         "-",
+         "",
+         ""
+        ]
+       ]
+      }
+     ]
+    }
+   ],
+   "steps": [
+    [
+     "Unpair your Apple Watch, if you have one",
+     "Do it in the Watch app on this iPhone. That also backs the watch up."
+    ],
+    [
+     "Erase it from Settings",
+     "Settings › General › Transfer or Reset iPhone › Erase All Content and Settings. If Find My is on, it asks for your Apple Account password. Entering it takes the lock off, so the next owner can use the iPhone. If it asks about an eSIM, erase it only if your number already works on the new phone."
+    ],
+    [
+     "Take it off your account",
+     "At account.apple.com, open Devices and remove this iPhone."
+    ]
+   ]
+  }
+ }
+]

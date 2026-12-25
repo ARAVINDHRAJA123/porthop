@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { run } = require('./shell');
-const { sortEntries, freeName } = require('./ios');
+const { sortEntries, freeName, fileStamp } = require('./ios');
 
 const ROOT = '/sdcard';
 const args = (d) => ['-s', d.udid];
@@ -98,7 +98,7 @@ async function list(dir, device, tools) {
     let nm = m[5];
     if (m[1][0] === 'l' && nm.includes(' -> ')) nm = nm.slice(0, nm.indexOf(' -> '));
     if (!nm || nm === '.' || nm === '..') continue;
-    entries.push({ name: nm, path: dir === '/' ? `/${nm}` : `${dir}/${nm}`, isDirectory: m[1][0] !== '-', size: Number(m[2]) || 0, modified: `${m[3]} ${m[4]}` });
+    entries.push({ name: nm, path: dir === '/' ? `/${nm}` : `${dir}/${nm}`, isDirectory: m[1][0] !== '-', size: Number(m[2]) || 0, modified: `${m[3]} ${m[4]}`, stamp: fileStamp(`${m[3]} ${m[4]}`) });
   }
   return sortEntries(entries);
 }
@@ -116,6 +116,7 @@ async function push(local, dir, existing, device, tools, job) {
   const nm = freeName(path.basename(local), existing);
   const r = await run(tools.adb, [...args(device), 'push', local, `${dir}/${nm}`], { onStart: (c) => job && job.track(c) });
   if (r.ok) existing.add(nm);
+  else await shell(`[ -f ${sh(`${dir}/${nm}`)} ] && rm -f -- ${sh(`${dir}/${nm}`)}`, device, tools);   // the part that arrived; never a folder
   return r.ok;
 }
 

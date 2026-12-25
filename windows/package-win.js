@@ -14,13 +14,13 @@ const { packager } = require('@electron/packager');
   fs.mkdirSync(path.join(tools, 'licenses'), { recursive: true });
   fs.copyFileSync(path.join(__dirname, 'renderer', 'fonts', 'OFL.txt'), path.join(tools, 'licenses', 'RobotoFlex-OFL.txt'));
   fs.copyFileSync(path.join(__dirname, 'renderer', 'icons-LICENSE.txt'), path.join(tools, 'licenses', 'MaterialSymbols-LICENSE.txt'));
-  // The tune-up's brand profiles ship as resources/profiles; the build date (for PortHop Pro's year of updates) goes in build-info.json.
-  const profiles = path.join(__dirname, '..', 'profiles');
+  // What Safe to Wipe knows about each app ships as resources/wipecheck, the tune-up's brand profiles as resources/profiles; the build date (for PortHop Pro's year of updates) goes in build-info.json.
+  const profiles = path.join(__dirname, '..', 'profiles'), wipecheck = path.join(__dirname, '..', 'wipecheck');
   const buildInfo = path.join(__dirname, 'build-info.json');
   fs.writeFileSync(buildInfo, JSON.stringify({ buildDate: new Date().toISOString().slice(0, 10) }) + '\n');
   const [out] = await packager({
     dir: __dirname, name: 'PortHop', platform: 'win32', arch: 'x64', out: path.join(__dirname, 'dist'), overwrite: true,
-    icon: path.join(__dirname, 'icon.ico'), extraResource: [tools, profiles], prune: true, asar: true,
+    icon: path.join(__dirname, 'icon.ico'), extraResource: [tools, profiles, wipecheck], prune: true, asar: true,
     // Whole folders and single files kept out of the app ("tools" must not also catch tools-main.js).
     ignore: [/^\/(test|dist|tools-win|tools|installer|\.msys-cache)(\/|$)/, /^\/(fetch-tools\.py|package-win\.js|README\.md|\.gitignore)$/],
     appCopyright: 'Bundled device tools are open source; see resources/tools/licenses.',

@@ -18,7 +18,7 @@ let pendingDest = null;      // where the next copy goes, when the place was pic
 let lensInit = null;         // filters to open a group with (from the Ask box)
 let pendingUploads = null;   // files dropped on the device, sent once its folder is open
 let pendingFlight = null;    // [pile element, destination element] for the hop animation
-const live = { export: null, destName: '' };
+const live = { export: null, destName: '', destPath: null };
 const liveViews = new Set();
 
 function updateLive() {
@@ -29,6 +29,8 @@ function updateLive() {
     b.classList.toggle('hidden', !p);
     if (p) b.replaceChildren(h('span', { class: 'mini-ring', style: `--p:${Math.round(frac(p) * 100)}` }), `${Math.round(frac(p) * 100)}%`);
   }
+  // Ejecting a drive or sending to the phone has to wait for the running copy.
+  document.querySelectorAll('.idle-only').forEach((el) => { el.disabled = !!live.export; });
   document.querySelectorAll('.dest').forEach((el) => {
     const on = !!live.export && state && el.dataset.path === state.exportDest;
     el.classList.toggle('receiving', on);
@@ -46,8 +48,9 @@ const badge = h('button', { id: 'badge', class: 'badge hidden', title: 'See what
 async function checkUpdates() {
   const r = await api.call('update:check');
   if (r.version) return updateSheet(r);
-  openModal(h('div', { class: 'sheet' }, h('h2', {}, r.error ? 'Couldn’t check for updates' : `PortHop ${r.current} is the latest version`),
-    h('p', { class: 'dim' }, r.error ? r.error : 'There is nothing to update.'), h('div', { class: 'foot' }, h('button', { class: 'btn primary', onclick: closeModal }, 'OK'))));
+  if (r.error) return askAgain('Couldn’t check for updates', r.error, checkUpdates, 'internet');
+  openModal(h('div', { class: 'sheet' }, h('h2', {}, `PortHop ${r.current} is the latest version`),
+    h('p', { class: 'dim' }, 'There is nothing to update.'), h('div', { class: 'foot' }, h('button', { class: 'btn primary', onclick: closeModal }, 'OK'))));
 }
 function updateSheet(u) {
   const note = h('div', { class: 'dim', style: 'min-height:20px' });
@@ -55,7 +58,7 @@ function updateSheet(u) {
   const install = h('button', { class: 'btn primary', onclick: async () => {
     install.disabled = true;
     const r = await api.call('update:install');
-    if (r && r.error) { note.textContent = r.error + ' Nothing was changed.'; install.disabled = false; }
+    if (r && r.error) { off(); askAgain('The update wasn’t installed', r.error + ' Nothing was changed.', () => updateSheet(u)); }
     else if (r && r.restart) note.textContent = 'PortHop is closing to finish the update…';
   } }, icon('update'), 'Install and Restart');
   openModal(h('div', { class: 'sheet' }, h('h2', {}, `PortHop ${u.version} is available`),
@@ -67,16 +70,17 @@ function updateSheet(u) {
 
 function drawTopBar() {
   const s = state, ready = s.phase === 'ready';
-  const back = (ready || ['nav_vault', 'nav_pro'].includes(selection)) && selection !== 'nav_home' ? h('button', { class: 'tb-btn', title: 'Back to Shores', onclick: () => go('nav_home') }, icon('back')) : null;
+  const parent = ready ? railParent(selection) : null;
+  const back = parent ? h('button', { class: 'tb-btn', title: parent === 'nav_backup' ? 'Back to Backups' : 'Back to Shores', onclick: () => go(parent) }, icon('back')) : null;
   const pill = h('div', { class: 'splitbtn' },
     h('button', { class: 'split-main', disabled: !ready, title: 'Battery and device details', onclick: () => go('nav_device') },
       h('i', { class: 'dot' + (ready ? '' : ' off') }), ready ? s.details.name : 'No device'),
-    h('button', { class: 'split-menu', disabled: !ready, title: 'Devices, backups and more', onclick: (e) => { e.currentTarget.classList.add('open'); devicePopover(e.currentTarget); } }, icon('chev')));
+    h('button', { class: 'split-menu', disabled: !ready, title: 'Connected devices', onclick: (e) => { e.currentTarget.classList.add('open'); devicePopover(e.currentTarget); } }, icon('chev')));
   const askWrap = h('div', { class: 'ask' + (ready ? '' : ' off') }, icon('search'), askInput, h('kbd', {}, 'Ctrl K'));
   const settingsBtn = h('button', { class: 'tb-btn', title: 'Settings and licences', onclick: async (e) => {
     const target = e.currentTarget, now = await api.call('appearance'), wifi = await api.call('wifi'), autoUpdate = await api.call('update:auto');
     const mode = (v, label, ic) => [label, now === v ? 'check' : ic, () => api.call('appearance', v)];
-    popover(target, [[s.pro ? 'PortHop Pro' : 'PortHop Pro…', 'heart', () => go('nav_pro')], ['Vault…', 'drive', () => go('nav_vault')], '-', mode('system', 'Match Windows', 'contrast'), mode('light', 'Light', 'sun'), mode('dark', 'Dark', 'moon'),
+    popover(target, [[s.pro ? 'PortHop Pro' : 'PortHop Pro…', 'heart', () => go('nav_pro')], '-', mode('system', 'Match Windows', 'contrast'), mode('light', 'Light', 'sun'), mode('dark', 'Dark', 'moon'),
       [wifi ? 'Stop finding phones on Wi-Fi' : 'Also find phones on Wi-Fi (slower)', wifi ? 'check' : 'globe', () => api.call('wifi', !wifi)],
       ['Check for updates…', 'update', checkUpdates], [autoUpdate ? 'Checking for updates weekly' : 'Check for updates weekly', autoUpdate ? 'check' : 'clock', () => api.call('update:auto', !autoUpdate)],
       '-', ['Copy diagnostics', 'report', copyDiagnostics], ['Help with USB and Trust', 'info', () => api.call('help:faq')],
@@ -86,6 +90,7 @@ function drawTopBar() {
   const updateBtn = s.update ? h('button', { class: 'chip update-chip', title: 'A newer PortHop is available', onclick: () => updateSheet(s.update) }, icon('update'), `Update to ${s.update.version}`) : null;
   $('#topbar').replaceChildren(h('div', { class: 'tb-left' }, back, pill), askWrap, h('div', { class: 'tb-right' }, updateBtn, badge, settingsBtn));
   askInput.disabled = !ready;
+  drawRail();
   updateLive();
 }
 
@@ -94,7 +99,7 @@ function popover(anchor, items) {
   const r = anchor.getBoundingClientRect();
   const el = h('div', { class: 'popover', style: `top:${r.bottom + 6}px;left:${Math.min(r.left, window.innerWidth - 270)}px` },
     items.map((it) => it === '-' ? h('div', { class: 'pop-sep' }) : (it[0] === null ? h('div', { class: 'pop-head' }, it[1])
-      : h('button', { class: 'pop-item', onclick: () => { done(); it[2](); } }, icon(it[1]), h('span', {}, it[0]), it[3] != null ? h('i', {}, it[3]) : null))));
+      : h('button', { class: 'pop-item', onclick: () => { done(); it[2](); } }, it[1] ? icon(it[1]) : h('span', { class: 'pop-blank' }), h('span', {}, it[0]), it[3] != null ? h('i', {}, it[3]) : null))));
   const done = () => { el.remove(); document.querySelectorAll('.split-menu.open').forEach((b) => b.classList.remove('open')); };
   document.body.append(el);
   setTimeout(() => document.addEventListener('mousedown', function close(e) { if (!el.contains(e.target)) { done(); document.removeEventListener('mousedown', close); } }), 0);
@@ -109,14 +114,7 @@ function devicePopover(anchor) {
     items.push('-');
   }
   items.push(['Battery and device details', 'info', () => go('nav_device')]);
-  if (!isAndroid()) items.push(['Backups', 'clock', () => go('nav_backup')]);
-  items.push([isAndroid() ? 'Phone storage' : 'Media files', 'folder', () => go('nav_files')]);
-  if (isAndroid()) items.push(['Screen', 'screen', () => go('nav_screen')]);   // an iPhone's screen needs a Mac
-  items.push(['Apps', 'app', () => go('nav_apps')]);
-  if (!isAndroid()) items.push(['Music & ringtones', 'music', () => go('nav_music')]);
-  items.push(['Spyware check', 'shield', () => go('nav_check')], ['Vault', 'drive', () => go('nav_vault')]);
-  if (isAndroid()) items.push(['Tune-up', 'bolt', () => go('nav_tuneup')]);
-  items.push('-', ['Refresh', 'refresh', () => api.call('refresh')]);
+  items.push(['Refresh', 'refresh', () => api.call('refresh')]);
   popover(anchor, items);
 }
 

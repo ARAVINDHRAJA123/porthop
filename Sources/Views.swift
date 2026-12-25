@@ -13,14 +13,26 @@ struct RootView: View {
     var body: some View {
         ZStack(alignment: .top) {
             ShoreBackground()
-            ZStack {
-                if !m.isReady && !m.standalonePage {
-                    StatusView(m: m).transition(.opacity)
-                } else {
-                    route
-                        .id(m.selection ?? "nav_home")
-                        .transition(modernTransitions ? .glide : .opacity)
+            HStack(spacing: 0) {
+                Rail(m: m)
+                ZStack {
+                    let page = m.selection ?? "nav_home", home = page == "nav_home"
+                    if m.isReady {
+                        // Off to the side while hidden, so nothing dragged or clicked on another page can land on it.
+                        ShoresView(m: m, visible: home).modifier(PageEntrance(animated: modernTransitions)).opacity(home ? 1 : 0).offset(x: home ? 0 : 20_000)
+                            .allowsHitTesting(home).accessibilityHidden(!home).animation(nil, value: home)
+                    }
+                    if !m.isReady && !m.standalonePage {
+                        StatusView(m: m)
+                    } else if !home {
+                        route.modifier(PageEntrance(animated: modernTransitions)).id(page)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) { TopFade() }
+                // Only the page moves: the rail and the toolbar stay put. Pages bring their own entrance.
+                .animation(nil, value: m.isReady)
+                .animation(nil, value: m.selection)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             if m.isReady && (askFocused || (uiTestBuild && !askText.isEmpty)) {
@@ -30,14 +42,12 @@ struct RootView: View {
                     .zIndex(2)
             }
         }
-        .animation(.easeInOut(duration: 0.3), value: m.isReady)
-        .animation(modernTransitions ? .spring(response: 0.42, dampingFraction: 0.86) : .easeInOut(duration: 0.15), value: m.selection)
         .animation(.easeOut(duration: 0.15), value: askFocused)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                if (m.isReady || m.standalonePage) && (m.selection ?? "nav_home") != "nav_home" {
-                    Button { m.selection = "nav_home" } label: { Label("Shores", systemImage: "chevron.left") }
-                        .help("Back to Shores (⌘[)")
+                if m.isReady, let parent = RailItem.parent(of: m.selection) {
+                    Button { m.selection = parent } label: { Label("Back", systemImage: "chevron.left") }
+                        .help(parent == "nav_backup" ? "Back to Backups (⌘[)" : "Back to Shores (⌘[)")
                         .keyboardShortcut("[", modifiers: .command)
                 }
                 DevicePill(m: m)
@@ -46,12 +56,15 @@ struct RootView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 UpdateBadge(m: m)
                 ActivityBadge(m: m)
+                RefreshButton(m: m)
                 SettingsMenu(m: m)
             }
         }
         .toolbarBackground(.hidden, for: .windowToolbar)
         .tint(Theme.accent)
-        .frame(minWidth: 1020, minHeight: 680)
+        .frame(minWidth: 980, minHeight: 620)
+        .background(WindowFit())
+        .background(WindowCare())
         .background(Button("") { askFocused = true }.keyboardShortcut("k", modifiers: .command).opacity(0))
         .sheet(item: $m.exportRequest) { ExportSheet(m: m, request: $0) }
         .sheet(item: $m.summary) { SummarySheet(m: m, summary: $0) }
@@ -59,21 +72,27 @@ struct RootView: View {
             PreviewSheet(m: m)
         }
         .onAppear {
+            AppDelegate.manager = m
             m.start()
+            if uiTestBuild, let size = testEnv("UI_SIZE")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.windows.first { $0.isVisible && $0.title == "PortHop" || $0.canBecomeMain }?.setContentSize(NSSize(width: size[0], height: size[1])) }
+            }
             if uiTestBuild, let ask = testEnv("UI_ASK") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) { askFocused = true; askText = ask }
             }
         }
+        #if UITEST
+        .onChange(of: m.isReady) { ready in if ready { PerfProbe.shared.run(m) } }
+        #endif
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in m.refreshVolumes() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in m.refreshVolumes() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in m.refreshCopied() }   // copies may have been moved or deleted meanwhile
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in m.shutdown() }
     }
 
     @ViewBuilder private var route: some View {
         let s = m.selection ?? "nav_home"
-        if s == "nav_home" {
-            ShoresView(m: m)
-        } else if s == "nav_device" {
+        if s == "nav_device" {
             DeviceView(m: m)
         } else if s == "nav_backup" {
             BackupView(m: m)
@@ -87,6 +106,8 @@ struct RootView: View {
             SpywareView(m: m)
         } else if s == "nav_vault" {
             VaultView(m: m)
+        } else if s == "nav_wipe" {
+            WipeCheckView(m: m)
         } else if s == "nav_tuneup" {
             TuneUpView(m: m)
         } else if s == "nav_pro" {
@@ -98,138 +119,6 @@ struct RootView: View {
         } else {
             AlbumView(m: m)
         }
-    }
-}
-
-// MARK: - Album
-
-struct AssetMenu: View {
-    @ObservedObject var m: DeviceManager
-    let ids: Set<Int64>
-
-    var body: some View {
-        if let id = ids.first, ids.count == 1, let a = m.visibleAssets.first(where: { $0.id == id }) {
-            Button { m.previewAsset = a } label: { Label("Quick Look", systemImage: "eye") }
-            Button {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(a.filename, forType: .string)
-            } label: { Label("Copy Filename", systemImage: "doc.on.doc") }
-            Divider()
-        }
-        if !ids.isEmpty {
-            Button {
-                m.selectedIDs = ids
-                m.requestExport(selectedOnly: true)
-            } label: { Label("Copy \(Fmt.count(ids.count)) Item\(ids.count == 1 ? "" : "s")…", systemImage: "square.and.arrow.down") }
-        }
-    }
-}
-
-struct AssetGrid: View {
-    @ObservedObject var m: DeviceManager
-    let cell: Double
-    @State private var anchor: Int64?
-
-    var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: cell, maximum: cell * 1.4), spacing: 12)], spacing: 14) {
-                ForEach(m.visibleAssets) { a in
-                    GridCell(asset: a, selected: m.selectedIDs.contains(a.id), device: m.device, tools: m.tools)
-                        .onTapGesture { click(a) }
-                        .simultaneousGesture(TapGesture(count: 2).onEnded { m.previewAsset = a })
-                        .contextMenu {
-                            AssetMenu(m: m, ids: m.selectedIDs.contains(a.id) ? m.selectedIDs : [a.id])
-                        }
-                }
-            }
-            .padding(16)
-        }
-    }
-
-    private func click(_ a: PhotoAsset) {
-        let flags = NSEvent.modifierFlags
-        if flags.contains(.command) {
-            if m.selectedIDs.contains(a.id) { m.selectedIDs.remove(a.id) } else { m.selectedIDs.insert(a.id) }
-        } else if flags.contains(.shift), let anchor,
-                  let i = m.visibleAssets.firstIndex(where: { $0.id == anchor }),
-                  let j = m.visibleAssets.firstIndex(where: { $0.id == a.id }) {
-            m.selectedIDs.formUnion(m.visibleAssets[min(i, j)...max(i, j)].map(\.id))
-            return
-        } else {
-            m.selectedIDs = (m.selectedIDs == [a.id]) ? [] : [a.id]
-        }
-        anchor = a.id
-    }
-}
-
-struct GridCell: View {
-    let asset: PhotoAsset
-    let selected: Bool
-    let device: Device?
-    let tools: Tools?
-    @State private var image: NSImage?
-    @State private var hovering = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Color.primary.opacity(0.06)
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    if let image {
-                        Image(nsImage: image).resizable().scaledToFill().transition(.opacity.combined(with: .scale(scale: 1.04)))
-                    } else {
-                        Image(systemName: asset.isVideo ? "video.fill" : "photo.fill")
-                            .font(.system(size: 26)).foregroundStyle(.quaternary)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(alignment: .bottomLeading) {
-                    HStack(spacing: 4) {
-                        if asset.isVideo {
-                            badge(asset.durationText.isEmpty ? "Video" : asset.durationText, "video.fill")
-                        } else if asset.isLivePhoto {
-                            badge(nil, "livephoto")
-                        }
-                        if asset.isFavorite { badge(nil, "heart.fill") }
-                    }
-                    .padding(6)
-                }
-                .overlay(alignment: .topTrailing) {
-                    if selected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 20)).symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, Theme.accent)
-                            .shadow(radius: 2).padding(6)
-                    }
-                }
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(selected ? Theme.accent : Color.primary.opacity(hovering ? 0.25 : 0.06), lineWidth: selected ? 3 : 1))
-                .shadow(color: .black.opacity(hovering ? 0.18 : 0), radius: 8, y: 3)
-            Text(asset.filename).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
-            Text(asset.sizeText).font(.system(size: 10)).foregroundStyle(.secondary)
-        }
-        .contentShape(Rectangle())
-        .scaleEffect(hovering ? 1.025 : 1)
-        .onHover { hovering = $0 }
-        .animation(.spring(response: 0.28, dampingFraction: 0.7), value: hovering)
-        .animation(.spring(response: 0.25, dampingFraction: 0.65), value: selected)
-        .task(id: asset.id) {
-            if let hit = ThumbnailLoader.shared.cached(asset.id) { image = hit; return }
-            image = nil
-            guard let device, let tools else { return }
-            let loaded = await ThumbnailLoader.shared.image(for: asset, device: device, tools: tools)
-            if !Task.isCancelled { withAnimation(.easeOut(duration: 0.25)) { image = loaded } }
-        }
-    }
-
-    private func badge(_ text: String?, _ symbol: String) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
-            if let text { Text(text).font(.system(size: 10, weight: .semibold)).monospacedDigit() }
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 6).padding(.vertical, 3)
-        .background(Capsule().fill(.black.opacity(0.55)))
     }
 }
 
@@ -252,6 +141,7 @@ struct PreviewSheet: View {
     @ObservedObject var m: DeviceManager
     @State private var localURL: URL?
     @State private var failed = false
+    @State private var tries = 0
 
     private var index: Int? { m.previewAsset.flatMap { a in m.visibleAssets.firstIndex { $0.id == a.id } } }
 
@@ -284,25 +174,29 @@ struct PreviewSheet: View {
                     if let localURL {
                         QuickLookView(url: localURL)
                     } else if failed {
-                        VStack(spacing: 8) {
-                            Image(systemName: "icloud.slash").font(.system(size: 36))
-                            Text("This item could not be read from the iPhone.")
-                            Text("The original may be stored only in iCloud.").font(.caption)
+                        TroubleCard(trouble: Trouble(a.isCloudOnly ? .iCloudOnly : (m.device == nil ? .unplugged : .locked),
+                                                     why: a.isCloudOnly ? "The original of this item isn't on the \(m.deviceKind)." : "This item could not be read from the \(m.deviceKind).", phone: m.phoneWord)) {
+                            RetryButton(m: m, device: device) { tries += 1 }
                         }
-                        .foregroundStyle(.white.opacity(0.8))
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surface))
+                        .frame(maxWidth: 560).padding(30)
                     } else {
                         VStack(spacing: 10) {
                             ProgressView().controlSize(.large).colorScheme(.dark)
-                            Text("Loading \(a.sizeText) from iPhone…").foregroundStyle(.white.opacity(0.8))
+                            Text("Loading \(a.sizeText) from the \(m.deviceKind)…").foregroundStyle(.white.opacity(0.8))
                         }
                     }
                 }
-                .task(id: a.id) { await load(a) }
+                .task(id: "\(a.id) \(tries)") { await load(a) }
             }
         }
         .frame(width: 900, height: 660)
         .background(Theme.bg)
     }
+
+    /// The device whose photos these are: a retry waits for that one.
+    private var device: String? { m.device?.udid ?? lastDevice }
+    @State private var lastDevice: String?
 
     private func step(_ d: Int) {
         guard let i = index, m.visibleAssets.indices.contains(i + d) else { return }
@@ -313,6 +207,7 @@ struct PreviewSheet: View {
         localURL = nil
         failed = false
         guard let device = m.device, let tools = m.tools else { failed = true; return }
+        lastDevice = device.udid
         let dir = ThumbnailLoader.cacheRoot.appendingPathComponent("preview/\(a.id)", isDirectory: true)
         let url = dir.appendingPathComponent(a.filename)
         let ok: Bool = await withCheckedContinuation { cont in

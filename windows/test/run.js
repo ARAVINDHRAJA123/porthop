@@ -27,11 +27,23 @@ const s = (x) => JSON.stringify({ copied: x.copied, skipped: x.skipped, failed: 
   check('hidden items appear only in Hidden', ![...cat.smart.slice(1), ...cat.user].some((al) => al.id !== 'smart_trashed' && al.assets.some((a) => ids.has(a.id))));
   const bySize = view(hidden, { sort: 'size', ascending: false }), byName = view(hidden, { sort: 'name', ascending: true, filter: 'videos' });
   check('sort and filter', bySize[0].fileSize >= bySize[5].fileSize && byName.every((a) => a.isVideo) && view(hidden, { search: 'zzzz' }).length === 0);
+  const lib = cat.smart.flatMap((a) => a.assets).filter((a, i, all) => all.findIndex((b) => b.id === a.id) === i);
+  const clips = [...lib, { ...lib.find((a) => a.isVideo), id: 9001, duration: 7 }, { ...lib.find((a) => a.isVideo), id: 9002, duration: 3700 }, { ...lib.find((a) => !a.isVideo), id: 9003, duration: 3 }];
+  const longest = view(clips, { sort: 'length' }), shortest = view(clips, { sort: 'length', ascending: true });
+  check('sort by video length, photos last both ways', longest.slice(0, 3).map((a) => a.duration).join() === '3700,42.5,7' && shortest.slice(0, 3).map((a) => a.duration).join() === '7,42.5,3700'
+    && [longest, shortest].every((l) => l.length === clips.length && l.slice(3).every((a) => !a.isVideo)));
   const go = (dest, options = {}, job = new Job(), extra = {}) => exportAssets({ assets: hidden, dest: path.join(T, dest), options, device: dev, tools, job, ...extra });
   let r = await go('out1'); check('first export', r.copied === 38 && r.skipped === 0 && r.failures.length === 1, s(r));
   r = await go('out1'); check('run again', r.copied === 0 && r.skipped === 38 && r.failures.length === 1, s(r));
   check('edited and iCloud-only flags', hidden.filter((a) => a.isEdited).map((a) => a.filename).sort().join() === 'IMG_0002.JPG,IMG_0003.JPG'
     && hidden.filter((a) => a.isCloudOnly).map((a) => a.filename).join() === 'IMG_9000.HEIC');
+  // Newer iOS versions keep edits as a state instead of a yes or no.
+  const newer = path.join(T, 'newer.sqlite');
+  fs.copyFileSync(dbPath, newer);
+  const ndb = new (require('node:sqlite').DatabaseSync)(newer);
+  ndb.exec("ALTER TABLE ZASSET RENAME COLUMN ZHASADJUSTMENTS TO ZADJUSTMENTSSTATE; UPDATE ZASSET SET ZADJUSTMENTSSTATE=2 WHERE ZFILENAME='IMG_0002.JPG'; UPDATE ZASSET SET ZADJUSTMENTSSTATE=3 WHERE ZFILENAME='IMG_0003.JPG'");
+  ndb.close();
+  check('edited photos on newer iOS versions', [...new Set(loadCatalog(newer).smart.flatMap((a) => a.assets).filter((a) => a.isEdited).map((a) => a.filename))].sort().join() === 'IMG_0002.JPG,IMG_0003.JPG');
   r = await go('edited', { editedVersions: true });
   check('edited versions', r.copied === 38 && fs.readFileSync(path.join(T, 'edited', 'IMG_0002.jpg')).subarray(-6).toString() === 'EDITED'
     && fs.existsSync(path.join(T, 'edited', 'IMG_0003.JPG')), s(r));
@@ -111,9 +123,16 @@ const s = (x) => JSON.stringify({ copied: x.copied, skipped: x.skipped, failed: 
   const m1 = await android.mkdir('/sdcard/Download/New Stuff', ad, tools), m2 = await android.mkdir('/sdcard/Download/New Stuff', ad, tools);
   const dl = (await android.list('/sdcard/Download', ad, tools)).map((e) => e.name);
   check('android copy both ways (no overwrite)', a1 && !a2 && s1 && s2 && m1 && !m2 && dl.length === 3 && dl.includes('IMG_0001 (2).JPG'), JSON.stringify(dl));
+  {
+    const bk = require('../core/backup'), mk = (p, date, isSnapshot = false) => ({ path: p, date, isSnapshot });
+    const all = [mk('/b/OTHER', '2026-12-01'), mk('/b/PH', '2026-11-01'), mk('/b/PortHop Snapshots/PH', '2026-11-20', true)];
+    check('another phone’s backup is never taken for this one’s', bk.latest(all, 'PH') === all[1] && bk.latest(all, 'NEW') === null && bk.latest(all, null) === all[0], '');
+  }
   if (fs.existsSync(path.join(__dirname, 'backup.js'))) failures += await require('./backup')(T, check, macTests);
   failures += await require('./phase7')({ T, check, macTests, tools, dev, hidden, ad, droid });
   failures += await require('./ph')({ T, check, macTests, tools, dev, cat, ad, droid });
+  await require('./wipe')({ T, check, tools, dev, ad });
+  await require('./already')({ T, check, tools, dev, hidden });
   fs.rmSync(T, { recursive: true, force: true });
   console.log(failures === 0 ? 'ALL PASSED' : `${failures} FAILED`);
   process.exit(failures === 0 ? 0 : 1);

@@ -71,6 +71,14 @@ enum Exporter {
         for e in entries { out[e.sourceRemotePath] = e }
         return out
     }
+    static let lostText = "The drive was disconnected.", fullText = "The drive is full."
+
+    /// Free space on the disk that holds a folder; nil when it is gone.
+    static func freeSpace(at url: URL) -> Int64? {
+        var s = statfs()
+        return statfs(url.path, &s) == 0 ? Int64(s.f_bavail) * Int64(s.f_bsize) : nil
+    }
+
     static let stagingPrefix = ".porthop-staging-"
     static var stallLimit: TimeInterval = 75
 
@@ -80,7 +88,13 @@ enum Exporter {
         let final: URL
         let preferredRel: String
         let liveRaw: URL?
+        /// The Live Photo video's size on the phone, when the phone told it.
+        let liveSize: Int64?
         let command: String
+        /// Where the photo itself already is, when only its Live Photo video is still to come.
+        var there: String? = nil
+        var arrived: Int64 { AFC.fileSize(there == nil ? raw : liveRaw ?? raw) }
+        var size: Int64 { max(0, there == nil ? asset.fileSize : liveSize ?? 0) }
     }
 
     static func run(assets: [PhotoAsset], destination: URL, options: ExportOptions, device: Device, tools: Tools,
@@ -106,9 +120,8 @@ enum Exporter {
         defer { try? fm.removeItem(at: staging) }
 
         let manifestURL = destination.appendingPathComponent(manifestName)
-        // A folder filled by an earlier version keeps its record under the old name: read both, write the new one.
-        var manifest = Exporter.readManifest(destination.appendingPathComponent(legacyManifestName))
-            .merging(Exporter.readManifest(manifestURL)) { _, new in new }
+        let folder = CopyFolder(destination)
+        var manifest = folder.record
         func saveManifest() {
             if let data = try? JSONEncoder().encode(manifest) { try? data.write(to: manifestURL, options: .atomic) }
         }
@@ -136,6 +149,23 @@ enum Exporter {
         }
         emit()
 
+        // Live Photo videos aren't in the catalog, so the phone's own list of a folder says which exist and how big they are.
+        var lists: [String: [String: Int64]] = [:]
+        func liveSize(_ a: PhotoAsset) -> (known: Bool, size: Int64?) {
+            let remote = a.livePhotoVideoRemotePath as NSString, dir = remote.deletingLastPathComponent
+            if lists[dir] == nil { lists[dir] = Dictionary(AFC.list(dir, device: device, tools: tools).map { ($0.name, $0.size) }, uniquingKeysWith: { a, _ in a }) }
+            let list = lists[dir] ?? [:]
+            return (!list.isEmpty, list[remote.lastPathComponent])
+        }
+        /// The Live Photo video next to a photo that is already in the folder.
+        func liveThere(_ a: PhotoAsset, beside photo: String) -> String? {
+            if let e = manifest[a.livePhotoVideoRemotePath], folder.stands(e) { return e.exportedPath }
+            let rel = (photo as NSString).deletingPathExtension + ".MOV", size = AFC.fileSize(destination.appendingPathComponent(rel))
+            guard size > 0, liveSize(a).size == size else { return nil }
+            manifest[a.livePhotoVideoRemotePath] = ExportManifestEntry(preferredPath: rel, exportedPath: rel, sourceRemotePath: a.livePhotoVideoRemotePath, sourceSize: 0, exportedSize: size)
+            return rel
+        }
+
         var streamCount = 3
         let chunkSize = 60
         var index = 0
@@ -149,26 +179,7 @@ enum Exporter {
             var pending: [Pending] = []
 
             for asset in chunk {
-                var targetDir = destination
-                switch options.subfolder {
-                case .flat: break
-                case .yearMonth: targetDir = destination.appendingPathComponent(asset.yearMonthFolder, isDirectory: true)
-                case .iphoneFolder:
-                    let sub = asset.directory.split(separator: "/").last.map(String.init) ?? "DCIM"
-                    targetDir = destination.appendingPathComponent(sub, isDirectory: true)
-                case .custom:
-                    let sub = SubfolderMode.folder(options.folderPattern, asset, album: options.albumName, device: options.deviceName)
-                    if !sub.isEmpty { targetDir = destination.appendingPathComponent(sub, isDirectory: true) }
-                }
-                try? fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
-
-                let chosen = (options.useOriginalNames && !asset.originalFilename.isEmpty) ? asset.originalFilename : asset.filename
-                var safeName = URL(fileURLWithPath: chosen).lastPathComponent.replacingOccurrences(of: ":", with: "-")
-                if let stem = Pattern.fileStem(options.namePattern, asset, album: options.albumName, device: options.deviceName, original: chosen) {
-                    let ext = (safeName as NSString).pathExtension
-                    safeName = ext.isEmpty ? stem : stem + "." + ext
-                }
-                guard !safeName.isEmpty, safeName != ".", safeName != "..", safeName != "/" else {
+                guard var final = Already.place(asset, options, in: destination) else {
                     fail(asset, "The filename in the catalog is not usable.")
                     continue
                 }
@@ -176,36 +187,32 @@ enum Exporter {
                     fail(asset, "The iPhone path contains characters that cannot be transferred safely.")
                     continue
                 }
-                let willConvert = options.convertHEIC && asset.isHEIC
-                let preferred = targetDir.appendingPathComponent(safeName)
-                var final = willConvert ? preferred.deletingPathExtension().appendingPathExtension("jpg") : preferred
                 let preferredRel = relativePath(of: final, inside: destination)
-                let key = asset.remotePath
-
-                if options.skipExisting {
-                    if let prev = manifest[key], prev.preferredPath == preferredRel,
-                       prev.sourceRemotePath == asset.remotePath, prev.sourceSize == asset.fileSize {
-                        let size = AFC.fileSize(destination.appendingPathComponent(prev.exportedPath))
-                        if size > 0, size == prev.exportedSize {
-                            summary.report.append(ReportLine(status: .skipped, asset: asset, savedAs: prev.exportedPath, note: ""))
-                            state.skipped += 1; summary.skipped += 1
-                            settledBytes += max(0, asset.fileSize)
+                if let there = Already.copy(of: asset, at: final, options, in: folder, record: manifest, taken: reserved) {
+                    if there.unrecorded {
+                        manifest[asset.remotePath] = ExportManifestEntry(preferredPath: preferredRel, exportedPath: preferredRel,
+                                                                         sourceRemotePath: asset.remotePath, sourceSize: asset.fileSize,
+                                                                         exportedSize: asset.fileSize)
+                        reserved.insert(final.path)
+                    }
+                    state.skipped += 1; summary.skipped += 1
+                    settledBytes += max(0, asset.fileSize)
+                    let wanted = options.includeLiveVideo && options.skipExisting && asset.isLivePhoto, live = wanted ? liveThere(asset, beside: there.path) : nil
+                    if wanted, live == nil {
+                        // The photo is there, its video isn't (the option was off then, or that copy was cut short): fetch just the video.
+                        let onPhone = liveSize(asset), lr = staging.appendingPathComponent(UUID().uuidString).appendingPathExtension("mov")
+                        if !onPhone.known || onPhone.size != nil, let rq = AFC.quote(asset.livePhotoVideoRemotePath), let lq = AFC.quote(lr.path) {
+                            let command = "get \(rq) \(lq)\n"
+                            streams[pending.count % streamCount] += command
+                            pending.append(Pending(asset: asset, raw: lr, final: destination.appendingPathComponent(there.path), preferredRel: preferredRel, liveRaw: lr,
+                                                   liveSize: onPhone.size, command: command, there: there.path))
                             continue
                         }
                     }
-                    // A same-name file whose byte size equals the iPhone's recorded size is the same file
-                    // from an earlier export (including the original app's): adopt it instead of duplicating.
-                    if !willConvert, asset.fileSize > 0, !reserved.contains(final.path), AFC.fileSize(final) == asset.fileSize {
-                        manifest[key] = ExportManifestEntry(preferredPath: preferredRel, exportedPath: preferredRel,
-                                                            sourceRemotePath: asset.remotePath, sourceSize: asset.fileSize,
-                                                            exportedSize: asset.fileSize)
-                        reserved.insert(final.path)
-                        summary.report.append(ReportLine(status: .skipped, asset: asset, savedAs: preferredRel, note: ""))
-                        state.skipped += 1; summary.skipped += 1
-                        settledBytes += asset.fileSize
-                        continue
-                    }
+                    summary.report.append(ReportLine(status: .skipped, asset: asset, savedAs: there.path, note: "", liveSavedAs: live ?? ""))
+                    continue
                 }
+                try? fm.createDirectory(at: final.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if fm.fileExists(atPath: final.path) || reserved.contains(final.path) {
                     final = uniqueURL(for: final, avoiding: reserved)
                 }
@@ -219,7 +226,8 @@ enum Exporter {
                 }
                 var command = "get \(remoteQuoted) \(rawQuoted)\n"
                 var liveRaw: URL? = nil
-                if options.includeLiveVideo, asset.isLivePhoto {
+                let onPhone = options.includeLiveVideo && asset.isLivePhoto ? liveSize(asset) : (known: true, size: nil)
+                if !onPhone.known || onPhone.size != nil {
                     let lr = staging.appendingPathComponent(UUID().uuidString).appendingPathExtension("mov")
                     if let rq = AFC.quote(asset.livePhotoVideoRemotePath), let lq = AFC.quote(lr.path) {
                         command += "get \(rq) \(lq)\n"
@@ -227,7 +235,7 @@ enum Exporter {
                     }
                 }
                 streams[pending.count % streamCount] += command
-                pending.append(Pending(asset: asset, raw: raw, final: final, preferredRel: preferredRel, liveRaw: liveRaw, command: command))
+                pending.append(Pending(asset: asset, raw: raw, final: final, preferredRel: preferredRel, liveRaw: liveRaw, liveSize: onPhone.size, command: command))
             }
 
             if pending.isEmpty { emit(); saveManifest(); continue }
@@ -252,11 +260,21 @@ enum Exporter {
                 _ = Shell.run(tools.afc, device.baseArgs, stdin: active[i] + "quit\n", onStart: { job.track($0) })
             }
             // Anything a parallel stream missed gets one calm, single-stream retry before it is called a failure.
-            let missed = pending.filter { AFC.fileSize($0.raw) <= 0 }
-            if !missed.isEmpty, !job.isCancelled, !stalledNow, AFC.isConnected(device, tools: tools) {
-                for m in missed { try? fm.removeItem(at: m.raw) }
+            let missed = pending.filter { $0.arrived <= 0 }
+            let room = pending.contains { $0.arrived < max(1, $0.size) } ? freeSpace(at: staging) : nil
+            /// Whether one of these didn't fit. One that isn't on the phone (only in iCloud) says nothing about the drive.
+            func tooFull(_ items: [Pending]) -> Bool {
+                guard let room else { return false }
+                return items.contains { i in
+                    let got = i.arrived
+                    guard room < 1_000_000 || room < i.size - got + 1_000_000 else { return false }
+                    return got > 0 || (AFC.remoteSize(i.there == nil ? i.asset.remotePath : i.asset.livePhotoVideoRemotePath, device: device, tools: tools) ?? 0) > 0
+                }
+            }
+            if !missed.isEmpty, !job.isCancelled, !stalledNow, fm.fileExists(atPath: staging.path), !tooFull(missed), AFC.isConnected(device, tools: tools) {
+                for m in missed { try? fm.removeItem(at: m.raw); if let lr = m.liveRaw { try? fm.removeItem(at: lr) } }
                 _ = Shell.run(tools.afc, device.baseArgs, stdin: missed.map(\.command).joined() + "quit\n", onStart: { job.track($0) })
-                let recovered = missed.filter { AFC.fileSize($0.raw) > 0 }.count
+                let recovered = missed.filter { $0.arrived > 0 }.count
                 if streamCount > 1, recovered * 2 > missed.count, missed.count > 2 { streamCount = 1 }
             }
             job.clear()
@@ -264,15 +282,38 @@ enum Exporter {
             pollQueue.sync {}
 
             let cancelledNow = job.isCancelled
-            let anyMissing = pending.contains { AFC.fileSize($0.raw) <= 0 }
+            let anyMissing = pending.contains { $0.arrived <= 0 }
             pollQueue.sync {}
-            let stalled = stalledNow && !cancelledNow
-            let disconnected = !cancelledNow && (stalled || (anyMissing && !AFC.isConnected(device, tools: tools)))
+            // The drive's end comes first: with it unplugged or full, nothing the phone sends can arrive.
+            let folderLost = !cancelledNow && !fm.fileExists(atPath: staging.path)
+            let folderFull = !cancelledNow && !folderLost && tooFull(pending.filter { $0.arrived < max(1, $0.size) })
+            let stalled = stalledNow && !cancelledNow && !folderLost && !folderFull
+            let disconnected = !cancelledNow && !folderLost && !folderFull && (stalled || (anyMissing && !AFC.isConnected(device, tools: tools)))
+
+            /// Saves a Live Photo's video next to its photo, only when all of it arrived.
+            func landLive(_ item: Pending, _ attrs: [FileAttributeKey: Any]) -> String {
+                guard let lr = item.liveRaw else { return "" }
+                defer { try? fm.removeItem(at: lr) }
+                let got = AFC.fileSize(lr), whole = item.liveSize.map { $0 == got } ?? !(cancelledNow || disconnected || folderFull)
+                var to = item.final.deletingPathExtension().appendingPathExtension("MOV")
+                if fm.fileExists(atPath: to.path) || reserved.contains(to.path) { to = uniqueURL(for: to, avoiding: reserved) }
+                guard got > 0, whole, (try? fm.moveItem(at: lr, to: to)) != nil else {
+                    if !cancelledNow && !disconnected && !folderLost && !folderFull { summary.liveMissed += 1 }
+                    return ""
+                }
+                reserved.insert(to.path)
+                if !attrs.isEmpty { try? fm.setAttributes(attrs, ofItemAtPath: to.path) }
+                let rel = relativePath(of: to, inside: destination)
+                manifest[item.asset.livePhotoVideoRemotePath] = ExportManifestEntry(preferredPath: rel, exportedPath: rel, sourceRemotePath: item.asset.livePhotoVideoRemotePath,
+                                                                                   sourceSize: 0, exportedSize: AFC.fileSize(to))
+                summary.liveVideos += 1
+                return rel
+            }
 
             // HEIC → JPEG for the whole batch at once, in-process and on all cores (was one `sips` process per photo).
             var converted: [Int: URL] = [:]
             if options.convertHEIC {
-                let jobs = pending.enumerated().filter { $0.element.asset.isHEIC && AFC.fileSize($0.element.raw) > 0 }
+                let jobs = pending.enumerated().filter { $0.element.there == nil && $0.element.asset.isHEIC && AFC.fileSize($0.element.raw) > 0 }
                     .map { ($0.offset, $0.element.raw, staging.appendingPathComponent(UUID().uuidString).appendingPathExtension("jpg")) }
                 var ok = [Bool](repeating: false, count: jobs.count)
                 ok.withUnsafeMutableBufferPointer { buf in
@@ -283,6 +324,13 @@ enum Exporter {
 
             for (n, item) in pending.enumerated() {
                 let asset = item.asset
+                var dateAttrs: [FileAttributeKey: Any] = [:]
+                if options.setDates, let d = asset.dateCreated { dateAttrs = [.creationDate: d, .modificationDate: d] }
+                if let there = item.there {
+                    if options.removeLocation, let lr = item.liveRaw { LocationScrubber.scrub(lr) }
+                    summary.report.append(ReportLine(status: .skipped, asset: asset, savedAs: there, note: "", liveSavedAs: landLive(item, dateAttrs)))
+                    continue
+                }
                 let received = AFC.fileSize(item.raw)
                 let sizeKnown = asset.fileSize > 0
                 var problem: String? = nil
@@ -306,9 +354,9 @@ enum Exporter {
                     if let c = converted[n] { try? fm.removeItem(at: c) }
                     try? fm.removeItem(at: item.raw)
                     if let lr = item.liveRaw { try? fm.removeItem(at: lr) }
-                    if cancelledNow {
-                        summary.notAttempted += 1
-                        summary.report.append(ReportLine(status: .notCopied, asset: asset, savedAs: "", note: "The copy was stopped first."))
+                    if cancelledNow || folderLost || folderFull {
+                        summary.report.append(ReportLine(status: .notCopied, asset: asset, savedAs: "",
+                                                         note: folderLost ? lostText : (folderFull ? fullText : "The copy was stopped first.")))
                         continue
                     }
                     fail(asset, stalled ? "The device stopped responding. Unlock it and try again." : (disconnected ? "The device was disconnected." : problem))
@@ -340,8 +388,6 @@ enum Exporter {
                     fail(asset, reason)
                     continue
                 }
-                var dateAttrs: [FileAttributeKey: Any] = [:]
-                if options.setDates, let d = asset.dateCreated { dateAttrs = [.creationDate: d, .modificationDate: d] }
                 if !dateAttrs.isEmpty { try? fm.setAttributes(dateAttrs, ofItemAtPath: item.final.path) }
 
                 let key = asset.remotePath
@@ -349,29 +395,19 @@ enum Exporter {
                                                     exportedPath: relativePath(of: item.final, inside: destination),
                                                     sourceRemotePath: asset.remotePath, sourceSize: asset.fileSize, exportedSize: outSize)
                 state.copied += 1; summary.copied += 1
-                summary.report.append(ReportLine(status: .copied, asset: asset, savedAs: relativePath(of: item.final, inside: destination), note: ""))
+                var line = ReportLine(status: .copied, asset: asset, savedAs: relativePath(of: item.final, inside: destination), note: "")
                 summary.bytesCopied += outSize
                 settledBytes += max(0, asset.fileSize)
                 transferredBytes += received
 
-                if let lr = item.liveRaw {
-                    if AFC.fileSize(lr) > 0 {
-                        var liveFinal = item.final.deletingPathExtension().appendingPathExtension("MOV")
-                        if fm.fileExists(atPath: liveFinal.path) || reserved.contains(liveFinal.path) {
-                            liveFinal = uniqueURL(for: liveFinal, avoiding: reserved)
-                        }
-                        reserved.insert(liveFinal.path)
-                        if (try? fm.moveItem(at: lr, to: liveFinal)) != nil {
-                            if !dateAttrs.isEmpty { try? fm.setAttributes(dateAttrs, ofItemAtPath: liveFinal.path) }
-                            summary.liveVideos += 1
-                        }
-                    }
-                    try? fm.removeItem(at: lr)
-                }
+                line.liveSavedAs = landLive(item, dateAttrs)
+                summary.report.append(line)
             }
 
-            saveManifest()
+            if !folderLost { saveManifest() }
             emit()
+            if folderLost { summary.folderLost = true; break outer }
+            if folderFull { summary.folderFull = true; break outer }
             if stalled { summary.stalled = true; break outer }
             if disconnected { summary.disconnected = true; break outer }
             if cancelledNow { break outer }
@@ -380,7 +416,7 @@ enum Exporter {
         summary.cancelled = job.isCancelled
         summary.notAttempted = max(0, summary.total - summary.copied - summary.skipped - summary.failures.count)
         summary.elapsed = Date().timeIntervalSince(started)
-        if options.saveReport, summary.copied + summary.failures.count + summary.notAttempted > 0 {
+        if options.saveReport, !summary.folderLost, summary.copied + summary.failures.count + summary.notAttempted > 0 {
             summary.reportURL = writeReport(summary, assets: assets, to: destination, album: options.albumName)
         }
         return summary
@@ -395,7 +431,7 @@ enum Exporter {
         let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd HH:mm:ss"
         func q(_ v: String) -> String { v.contains(where: { ",\"\n\r".contains($0) }) ? "\"" + v.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : v }
         let seen = Set(s.report.map(\.asset.id))
-        let why = s.stalled ? "The device stopped responding." : (s.disconnected ? "The device was disconnected." : "The copy was stopped first.")
+        let why = s.folderFull ? fullText : s.stalled ? "The device stopped responding." : (s.disconnected ? "The device was disconnected." : "The copy was stopped first.")
         let lines = s.report.filter { $0.status != .skipped }
             + assets.filter { !seen.contains($0.id) }.map { ReportLine(status: .notCopied, asset: $0, savedAs: "", note: why) }
         func count(_ st: ReportLine.Status) -> Int { lines.filter { $0.status == st }.count }
@@ -432,6 +468,8 @@ enum Exporter {
     }
 
     static func relativePath(of url: URL, inside root: URL) -> String {
+        // As written first: standardising treats a file that isn't there yet differently from the folder it goes in (/private/tmp).
+        if url.path.hasPrefix(root.path + "/") { return String(url.path.dropFirst(root.path.count + 1)) }
         let rootPath = root.standardizedFileURL.path
         let filePath = url.standardizedFileURL.path
         let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"

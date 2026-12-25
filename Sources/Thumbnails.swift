@@ -3,6 +3,7 @@ import AppKit
 import SQLite3
 import ImageIO
 import AVFoundation
+import CoreImage
 
 // Small previews of photos, fetched in batches over one connection.
 
@@ -31,7 +32,7 @@ final class ThumbnailLoader {
     private var cacheDevice = ""
     private let deviceLock = NSLock()
 
-    init() { cache.countLimit = 4000 }
+    init() { cache.countLimit = 4000; cache.totalCostLimit = 400_000_000 }
 
     static func purgeDiskCache() {
         try? FileManager.default.removeItem(at: cacheRoot)
@@ -46,9 +47,12 @@ final class ThumbnailLoader {
         let files = Self.smallFiles(asset, device)
         if AFC.fileSize(files.0) <= 0, AFC.fileSize(files.1) <= 0 {
             // The small JPEGs of everything on screen are fetched together, over one connection per batch.
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                enqueue(Want(asset: asset, small: files.0, smaller: files.1, done: { cont.resume() }), device: device, tools: tools)
-            }
+            let gone = Flag()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    enqueue(Want(asset: asset, small: files.0, smaller: files.1, gone: gone, done: { cont.resume() }), device: device, tools: tools)
+                }
+            } onCancel: { gone.set() }
         }
         if Task.isCancelled { return nil }
         var img: NSImage? = await withCheckedContinuation { cont in
@@ -64,9 +68,23 @@ final class ThumbnailLoader {
             }
             await limiter.release()
         }
-        if let img { cache.setObject(img, forKey: NSNumber(value: asset.id)) }
+        if let img { cache.setObject(img, forKey: NSNumber(value: asset.id), cost: Int(img.size.width * img.size.height) * 4) }
         return img
     }
+
+    /// The picture blurred beyond recognition, for the Hidden group's cover. Made once, so the card costs nothing to move.
+    func frosted(for asset: PhotoAsset, device: Device, tools: Tools) async -> NSImage? {
+        let key = NSNumber(value: -asset.id - 1)
+        if let hit = cache.object(forKey: key) { return hit }
+        guard let img = await image(for: asset, device: device, tools: tools), let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let source = CIImage(cgImage: cg), soft = source.clampedToExtent().applyingGaussianBlur(sigma: 26).cropped(to: source.extent)
+        guard let out = Self.painter.createCGImage(soft, from: source.extent) else { return nil }
+        let result = NSImage(cgImage: out, size: img.size)
+        cache.setObject(result, forKey: key, cost: out.width * out.height * 4)
+        return result
+    }
+    func cachedFrosted(_ id: Int64) -> NSImage? { cache.object(forKey: NSNumber(value: -id - 1)) }
+    private static let painter = CIContext()
 
     private static var thumbDir: URL {
         let dir = cacheRoot.appendingPathComponent("thumbs", isDirectory: true)
@@ -79,7 +97,13 @@ final class ThumbnailLoader {
         return (thumbDir.appendingPathComponent("\(tag)_a.jpg"), thumbDir.appendingPathComponent("\(tag)_b.jpg"))
     }
 
-    private struct Want { let asset: PhotoAsset; let small: URL; let smaller: URL; let done: () -> Void }
+    /// Set when the photo that wanted this picture has scrolled away.
+    private final class Flag: @unchecked Sendable {
+        private let lock = NSLock(); private var on = false
+        func set() { lock.withLock { on = true } }
+        var isSet: Bool { lock.withLock { on } }
+    }
+    private struct Want { let asset: PhotoAsset; let small: URL; let smaller: URL; let gone: Flag; let done: () -> Void }
     private var waiting: [String: [Want]] = [:]
     private var flushPending = Set<String>()
     private let waitLock = NSLock()
@@ -96,16 +120,20 @@ final class ThumbnailLoader {
     }
 
     private func flush(_ device: Device, _ tools: Tools) {
+        var dropped: [Want] = []
         let batch: [Want] = waitLock.withLock {
+            // Newest first: what just scrolled in is what is being looked at.
             let all = waiting[device.udid] ?? []
-            let take = Array(all.prefix(Self.batchSize))
-            waiting[device.udid] = Array(all.dropFirst(take.count))
+            dropped = all.filter { $0.gone.isSet }
+            let kept = all.filter { !$0.gone.isSet }, take = Array(kept.suffix(Self.batchSize))
+            waiting[device.udid] = Array(kept.dropLast(take.count))
             if waiting[device.udid]!.isEmpty { flushPending.remove(device.udid) }
             return take
         }
         if waitLock.withLock({ flushPending.contains(device.udid) }) {
             DispatchQueue.global(qos: .userInitiated).async { self.flush(device, tools) }
         }
+        for w in dropped { w.done() }
         guard !batch.isEmpty else { return }
         sessions.wait()
         var cmds = ""
@@ -133,6 +161,7 @@ final class ThumbnailLoader {
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: max
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }

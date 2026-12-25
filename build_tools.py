@@ -39,10 +39,14 @@ SOURCES = {
 OFFICIAL_TOOLS = ["idevice_id", "ideviceinfo", "idevicepair", "idevicebackup2", "idevicediagnostics", "afcclient"]
 HELPERS = {"applist": "applist.c"}  # small programs of PortHop's own, in Helpers/
 
-# The only change made to the official source: afcclient, when it reads commands from another program
-# instead of a keyboard, dropped every byte outside plain ASCII, so folder names with accents or
-# non-Latin letters (an external drive called "Été", say) were mangled. This keeps those bytes.
-AFCCLIENT_PATCH = ("\t\tif (isprint(c)) {", "\t\tif (isprint(c) || c >= 0x80) {")
+# Two changes to the official source, both in how afcclient reads commands from another program instead of a keyboard:
+# - It dropped every byte outside plain ASCII, so folder names with accents or non-Latin letters (an external drive
+#   called "Été", say) were mangled. This keeps those bytes.
+# - When that program quit before finishing, it never noticed and kept a processor core busy for good. This makes it stop.
+AFCCLIENT_PATCHES = [
+    ("\t\tif (isprint(c)) {", "\t\tif (isprint(c) || c >= 0x80) {"),
+    ("\twhile ((c = getch())) {\n", "\twhile ((c = getch())) {\n\t\tif (c == EOF) exit(0);\n"),
+]
 
 CONFIG_H = """/* Written by build_tools.py for a macOS build with OpenSSL. */
 #define PACKAGE "libimobiledevice"
@@ -163,9 +167,11 @@ def build_arch(arch, jobs):
         f.write(CONFIG_H)
     afc = os.path.join(src, "tools", "afcclient.c")
     text = open(afc).read()
-    if text.count(AFCCLIENT_PATCH[0]) != 1:
-        sys.exit("afcclient.c no longer looks as expected; review AFCCLIENT_PATCH before building")
-    open(afc, "w").write(text.replace(*AFCCLIENT_PATCH))
+    for old, new in AFCCLIENT_PATCHES:
+        if text.count(old) != 1:
+            sys.exit("afcclient.c no longer looks as expected; review AFCCLIENT_PATCHES before building")
+        text = text.replace(old, new)
+    open(afc, "w").write(text)
     cc = ["clang"] + flags + ["-O2", "-w", "-DHAVE_CONFIG_H", "-I" + src, "-I" + os.path.join(src, "include"), "-I" + os.path.join(stage, "include")]
     objs = []
     for c in sorted(glob.glob(os.path.join(src, "src", "*.c")) + glob.glob(os.path.join(src, "common", "*.c"))):
@@ -216,8 +222,9 @@ def main():
         lines.append(f"{name}: {url}\n  SHA-256 {sha}")
     lines += ["", "Programs: " + ", ".join(OFFICIAL_TOOLS) + " (from libimobiledevice, GPL-2.0-or-later);",
               "  applist (PortHop, MIT). The libraries are LGPL-2.1 (libplist, libimobiledevice-glue, libusbmuxd,",
-              "  libimobiledevice) and Apache-2.0 (OpenSSL). Change made to the official source: in afcclient, bytes",
-              "  outside ASCII are kept when commands come from another program (see AFCCLIENT_PATCH in build_tools.py)."]
+              "  libimobiledevice) and Apache-2.0 (OpenSSL). Changes made to the official source: in afcclient, when",
+              "  commands come from another program, bytes outside ASCII are kept, and it stops when that program is gone",
+              "  (see AFCCLIENT_PATCHES in build_tools.py)."]
     open(os.path.join(OUT, "SOURCES.txt"), "w").write("\n".join(lines) + "\n")
     for arch in ARCHS:
         shutil.rmtree(os.path.join(OUT, arch, "work"))

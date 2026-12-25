@@ -67,22 +67,23 @@ struct PileCard: View {
                     Spacer(minLength: 0)
                 }
             } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .top) {
-                        IconTile(symbol: pile.symbol, color: pile.color, size: 38)
+                VStack(alignment: .leading, spacing: 0) {
+                    PhotoCover(assets: pile.thumbs, symbol: pile.symbol, color: pile.color, blur: pile.blur, device: device, tools: tools)
+                        .frame(height: pile.album == nil ? 58 : 92)
+                    HStack(spacing: 9) {
+                        IconTile(symbol: pile.symbol, color: pile.color, size: 17)
+                        labels
                         Spacer(minLength: 0)
-                        if !pile.thumbs.isEmpty {
-                            ThumbFan(assets: pile.thumbs, blur: pile.blur, device: device, tools: tools).frame(width: 58, height: 40)
-                        }
                     }
-                    labels
+                    .padding(.horizontal, 11).padding(.vertical, 9)
                 }
             }
         }
-        .padding(compact ? 10 : 14)
+        .padding(compact ? 9 : 0)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .contentSurface(RoundedRectangle(cornerRadius: 22, style: .continuous), highlighted: hover)
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(pile.color.opacity(hover ? 0.6 : 0), lineWidth: 1.5))
+        .contentSurface(RoundedRectangle(cornerRadius: 18, style: .continuous), highlighted: hover)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(pile.color.opacity(hover ? 0.6 : 0), lineWidth: 1.5))
         .shadow(color: .black.opacity(hover && !liquidGlass ? 0.35 : 0), radius: 14, y: 6)
         .scaleEffect(hover ? 1.02 : 1)
         .contentShape(Rectangle())
@@ -92,50 +93,72 @@ struct PileCard: View {
 
     private var labels: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(pile.title).font(.system(size: compact ? 13 : 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+            Text(pile.title).font(.system(size: compact ? 13 : 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
             if let n = pile.count {
                 Text("\(Fmt.count(n)) item\(n == 1 ? "" : "s")\(pile.bytes.map { " · " + Fmt.bytes($0) } ?? "")")
                     .font(.system(size: 11)).foregroundStyle(Theme.secondary).monospacedDigit().lineLimit(1)
             } else if let path = pile.androidPath {
-                Text(path.replacingOccurrences(of: "/sdcard/", with: "")).font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
+                Text(path.replacingOccurrences(of: "/sdcard/", with: "Storage › ")).font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
             }
         }
     }
 }
 
-/// Three thumbnails fanned out like a small stack of prints. Hidden items stay blurred until opened.
-struct ThumbFan: View {
+/// The group's newest photos as its cover: one large, two beside it. Hidden items stay blurred until opened.
+struct PhotoCover: View {
     let assets: [PhotoAsset]
+    let symbol: String
+    let color: Color
     let blur: Bool
     let device: Device?
     let tools: Tools?
     @State private var images: [Int64: NSImage] = [:]
 
     var body: some View {
-        ZStack {
-            ForEach(Array(assets.prefix(3).enumerated().reversed()), id: \.element.id) { i, a in
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Theme.raised)
-                    .overlay {
-                        if let img = images[a.id] { Image(nsImage: img).resizable().scaledToFill().blur(radius: blur ? 6 : 0) }
+        GeometryReader { g in
+            let shots = Array(assets.prefix(3)), gap: CGFloat = 2
+            let side = shots.count < 2 ? 0 : (g.size.height - (shots.count == 3 ? gap : 0)) / CGFloat(shots.count - 1)
+            let sideWidth = shots.count < 2 ? 0 : (shots.count == 2 ? (g.size.width - gap) / 2 : min(side * 1.25, g.size.width * 0.38))
+            ZStack {
+                LinearGradient(colors: [color.opacity(0.30), color.opacity(0.10)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                if shots.isEmpty {
+                    Image(systemName: symbol).font(.system(size: 24, weight: .medium)).symbolRenderingMode(.hierarchical).foregroundStyle(color)
+                } else {
+                    HStack(spacing: gap) {
+                        picture(shots[0], CGSize(width: g.size.width - (shots.count > 1 ? sideWidth + gap : 0), height: g.size.height))
+                        if shots.count > 1 {
+                            VStack(spacing: gap) { ForEach(shots.dropFirst()) { picture($0, CGSize(width: sideWidth, height: side)) } }
+                        }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.85), lineWidth: 1.5))
-                    .frame(width: 34, height: 34)
-                    .rotationEffect(.degrees(Double(i - 1) * 9))
-                    .offset(x: CGFloat(i - 1) * 8, y: CGFloat(abs(i - 1)) * 2)
-                    .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
+                }
+                if blur && !shots.isEmpty {
+                    Image(systemName: "eye.slash.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 32, height: 32).background(Circle().fill(.black.opacity(0.4)))
+                }
             }
         }
         .task(id: assets.map(\.id)) {
             guard let device, let tools else { return }
             for a in assets.prefix(3) {
-                if let hit = ThumbnailLoader.shared.cached(a.id) { images[a.id] = hit; continue }
-                if let img = await ThumbnailLoader.shared.image(for: a, device: device, tools: tools), !Task.isCancelled {
-                    withAnimation(.easeOut(duration: 0.25)) { images[a.id] = img }
+                let loader = ThumbnailLoader.shared
+                if images[a.id] != nil { continue }
+                if let img = blur ? await loader.frosted(for: a, device: device, tools: tools) : await loader.image(for: a, device: device, tools: tools), !Task.isCancelled {
+                    withAnimation(.easeOut(duration: 0.2)) { images[a.id] = img }
                 }
             }
         }
+    }
+
+    private func picture(_ a: PhotoAsset, _ size: CGSize) -> some View {
+        color.opacity(0.12)
+            .overlay {
+                // Pictures already in memory show from the first frame, so coming back to Shores doesn't flicker.
+                if let img = images[a.id] ?? (blur ? ThumbnailLoader.shared.cachedFrosted(a.id) : ThumbnailLoader.shared.cached(a.id)) {
+                    Image(nsImage: img).resizable().scaledToFill().transition(.opacity)
+                }
+            }
+            .frame(width: max(0, size.width), height: max(0, size.height))
+            .clipped()
     }
 }
 
@@ -161,6 +184,15 @@ struct DestinationTile: View {
             if !destination.readOnly { ForEach(piles) { p in Button("Copy \(p.title) here") { onHop(p) } } }
             Divider()
             Button("Show in Finder") { reveal() }
+            if destination.kind == .drive {
+                Button("Eject \(destination.name)") { eject() }.disabled(Relay.busy(m, destination))
+            }
+        }
+    }
+
+    private func eject() {
+        Task {
+            if let problem = await m.eject(Relay.volume(of: destination), name: destination.name), m.askAgain("The drive is still in use", problem, cause: .eject) { eject() }
         }
     }
 
@@ -246,7 +278,7 @@ struct DestinationCard: View {
         .padding(14)
         .contentSurface(RoundedRectangle(cornerRadius: 22, style: .continuous), highlighted: hover)
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.accent.opacity(targeted ? 1 : 0), lineWidth: 3))
-        .shadow(color: targeted || receiving ? Theme.accent.opacity(0.55) : .black.opacity(hover ? 0.35 : 0.2), radius: targeted || receiving ? 18 : 10, y: 4)
+        .shadow(color: targeted || receiving ? Theme.accent.opacity(0.5) : .clear, radius: 16, y: 4)
         .scaleEffect(targeted ? 1.04 : (hover ? 1.015 : 1))
         .opacity(d.readOnly ? 0.6 : 1)
         .contentShape(Rectangle())
@@ -278,7 +310,7 @@ struct BackupsCard: View {
             }
             .buttonStyle(.plain)
             if !m.backups.isEmpty {
-                Text("Look inside your latest backup").font(.caption).foregroundStyle(Theme.faint)
+                Text(m.myBackup == nil ? "Look inside the backup of \(m.backups[0].deviceName)" : "Look inside your latest backup").font(.caption).foregroundStyle(Theme.faint)
                 FlowChips(items: BackupKind.allCases.map { ($0.rawValue, $0.title) }) { m.selection = "bk:\($0)" }
             }
         }
@@ -289,7 +321,7 @@ struct BackupsCard: View {
 
     private var backupDetail: String {
         if m.backupRunning { return m.backupPercent.map { "\(Int($0 * 100))% · \(m.backupPhase)" } ?? m.backupPhase }
-        guard let latest = m.backups.first, let date = latest.date else { return "No backup in the backup folder yet" }
+        guard let latest = m.myBackup, let date = latest.date else { return "Not backed up to this Mac yet" }
         let rel = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: Date())
         return "Last backup \(rel)\(latest.encrypted ? " · encrypted" : "")"
     }
@@ -387,6 +419,8 @@ struct PresetRow: View {
     @ObservedObject var m: DeviceManager
     let preset: DeviceManager.HopPreset
     @State private var hover = false
+    @State private var renaming = false
+    @State private var name = ""
 
     var body: some View {
         let album = m.album(for: preset)
@@ -403,17 +437,30 @@ struct PresetRow: View {
             Spacer(minLength: 6)
             Button { m.runPreset(preset) } label: { Image(systemName: "play.fill").font(.system(size: 12, weight: .bold)) }
                 .buttonStyle(PrimaryButtonStyle()).disabled(!ready).help("Hop now")
+            Menu { choices(ready) } label: { Image(systemName: "ellipsis").font(.system(size: 13, weight: .bold)) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 24).help("Rename, change the folder or remove this hop")
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .contentSurface(RoundedRectangle(cornerRadius: 18, style: .continuous), highlighted: hover)
         .onHover { hover = $0 }
-        .contextMenu {
-            Button("Hop Now") { m.runPreset(preset) }.disabled(!ready)
-            Toggle(m.isPro ? "Run by Itself When Plugged In" : "Run by Itself When Plugged In (Pro)", isOn: Binding(get: { preset.auto && m.isPro }, set: { m.setAuto(preset, $0) }))
-                .disabled(!m.isPro)
-            Button("Show Folder in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: preset.destination)]) }
-            Divider()
-            Button("Remove This Hop", role: .destructive) { m.deletePreset(preset) }
+        .contextMenu { choices(ready) }
+        .alert("Rename This Hop", isPresented: $renaming) {
+            TextField("Name", text: $name)
+            Button("Rename") { m.renamePreset(preset, to: name) }
+            Button("Cancel", role: .cancel) {}
         }
+    }
+
+    @ViewBuilder private func choices(_ ready: Bool) -> some View {
+        Button("Hop Now") { m.runPreset(preset) }.disabled(!ready)
+        Toggle(m.isPro ? "Run by Itself When Plugged In" : "Run by Itself When Plugged In (Pro)", isOn: Binding(get: { preset.auto && m.isPro }, set: { m.setAuto(preset, $0) }))
+            .disabled(!m.isPro)
+        Divider()
+        Button("Rename…") { name = preset.name; renaming = true }
+        Button("Change Folder…") { if let u = Destinations.choose(m) { m.movePreset(preset, to: u) } }
+        Button("Show Folder in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: preset.destination)]) }
+            .disabled(!FileManager.default.fileExists(atPath: preset.destination))
+        Divider()
+        Button("Remove This Hop", role: .destructive) { m.deletePreset(preset) }
     }
 }

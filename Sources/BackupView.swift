@@ -8,6 +8,7 @@ struct BackupView: View {
     @State private var volumes: [VolumeInfo] = []
     @State private var freeBytes: Int64? = nil
     @State private var restoreTarget: BackupEntry?
+    @State private var trashTarget: BackupEntry?
     @State private var showProtect = false
     @State private var checkPassword = ""
     @AppStorage("autoBackup") private var autoBackup = false
@@ -19,16 +20,13 @@ struct BackupView: View {
     private var usedOnDevice: Int64 { max(0, m.details.totalDiskBytes - m.details.freeDiskBytes) }
     private var lowSpace: Bool { if let f = freeBytes, usedOnDevice > 0, latest == nil { return f < usedOnDevice }; return false }
     private var folderName: String { "\(kind) Backups" }
-    private var latest: BackupEntry? {
-        let udid = m.device?.udid
-        return m.backups.first { !$0.isSnapshot && ($0.path.lastPathComponent == udid || udid == nil) } ?? m.backups.first { !$0.isSnapshot }
-    }
+    private var latest: BackupEntry? { m.myBackup }
 
     var body: some View {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                header.id("backups-top")
+                header
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 18) {
                         mainColumn.frame(minWidth: 560, maxWidth: .infinity)
@@ -37,9 +35,10 @@ struct BackupView: View {
                     VStack(alignment: .leading, spacing: 18) { mainColumn; sideColumn }
                 }
             }
-            .padding(24)
-            .frame(maxWidth: 1400)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Page.margin).padding(.top, Page.top).padding(.bottom, 24)
+            .id("backups-top")
+            .frame(maxWidth: 1400, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         // Opens at the top, even when the check below fills in after the page appears.
         .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { proxy.scrollTo("backups-top", anchor: .top) } }
@@ -48,6 +47,7 @@ struct BackupView: View {
         .navigationTitle(m.deviceName)
         .navigationSubtitle("")
         .sheet(item: $restoreTarget) { RestoreSheet(m: m, entry: $0) }
+        .onChange(of: m.restoreAgain?.id) { _ in if let e = m.restoreAgain { m.restoreAgain = nil; restoreTarget = e } }
         .sheet(isPresented: $showProtect) { ProtectSheet(m: m) }
         .onAppear {
             volumes = VolumeInfo.external(); freeBytes = VolumeInfo.freeSpace(at: m.backupFolder); m.refreshBackups(); m.refreshBackupPreflight()
@@ -63,17 +63,12 @@ struct BackupView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 14) {
-            IconTile(symbol: "clock.arrow.circlepath", color: .orange, size: 46)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Backups").font(.system(size: 26, weight: .bold))
-                Text("A complete copy of \(m.deviceName) on this Mac: messages, apps and their data, settings and photos. Restore it onto this \(kind) or a new one.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                if m.smartAlbums.isEmpty && !m.isAndroid, let w = m.catalogWarnings.first {
-                    Label(w, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            PageHeader(symbol: "clock.arrow.circlepath", color: .orange, title: "Backups",
+                       subtitle: "A complete copy of \(m.deviceName) on this Mac: messages, apps and their data, settings and photos. Restore it onto this \(kind) or a new one.")
+            if m.smartAlbums.isEmpty && !m.isAndroid, let w = m.catalogWarnings.first {
+                LibraryTrouble(m: m, why: w)
             }
-            Spacer(minLength: 0)
         }
     }
 
@@ -100,7 +95,7 @@ struct BackupView: View {
                 Spacer(minLength: 0)
                 if m.backupRunning, let p = m.backupPercent, !m.backupWaiting { ProgressRing(fraction: p).frame(width: 76, height: 76) }
             }
-            if m.backupRunning { runningDetails } else { idleActions }
+            if m.backupRunning { runningDetails } else { SetbackCard(m: m, area: .backup); idleActions }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -283,13 +278,15 @@ struct BackupView: View {
                         Text(b.isSnapshot ? "\(b.deviceName) · earlier version" : b.deviceName).font(.system(size: 13, weight: .semibold))
                         Text([b.date.map { Fmt.date.string(from: $0) } ?? "Date unknown",
                               b.iosVersion.isEmpty ? nil : "\(b.deviceName.lowercased().contains("ipad") ? "iPadOS" : "iOS") \(b.iosVersion)",
-                              b.encrypted ? "Password protected" : "Passwords not included"].compactMap { $0 }.joined(separator: " · "))
+                              b.encrypted ? "Password protected" : "Passwords not included", m.backupSizes[b.sizeKey].map(Fmt.bytes)].compactMap { $0 }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     if b.encrypted { Image(systemName: "lock.fill").foregroundStyle(.secondary).help("Password protected") }
                     Button("Check") { m.checkBackup(b.path) }.buttonStyle(SoftButtonStyle()).disabled(m.backupChecking)
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([b.path]) }.buttonStyle(SoftButtonStyle())
+                    Button { trashTarget = b } label: { Image(systemName: "trash") }
+                        .buttonStyle(SoftButtonStyle()).disabled(m.backupRunning).help("Move this backup to the Trash…").accessibilityLabel("Move to Trash")
                     Button("Restore…") { restoreTarget = b }
                         .buttonStyle(SoftButtonStyle())
                         .disabled(m.backupRunning || m.isExporting || m.afcBusy || m.tools?.backup == nil || b.date == nil || m.device == nil)
@@ -297,6 +294,14 @@ struct BackupView: View {
                 .padding(12)
                 .contentSurface(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
+        }
+        .confirmationDialog("Move this backup to the Trash?", isPresented: Binding(get: { trashTarget != nil }, set: { if !$0 { trashTarget = nil } }), titleVisibility: .visible, presenting: trashTarget) { b in
+            Button("Move to Trash", role: .destructive) { m.trashBackup(b) }
+            Button("Keep It", role: .cancel) {}
+        } message: { b in
+            let only = m.backups.filter { $0.path.lastPathComponent == b.path.lastPathComponent }.count == 1
+            Text("\(b.deviceName), \(b.date.map { Fmt.date.string(from: $0) } ?? "date unknown"). "
+                 + (only ? "It is the only backup of this device here. " : "") + "It takes up room until you empty the Trash. Nothing changes on the device.")
         }
     }
 

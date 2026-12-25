@@ -3,7 +3,10 @@
 udid="$1"; shift
 [ "$1" = "-n" ] && shift
 case "$1" in
-  --all) printf "com.example.player\tMovie Player\t2.4\t1048576\ncom.example.reader\tBook Reader\t1.0\t2048\ncom.example.notes\tTabs & Notes\t1.0\t0\n" ;;
+  --all) printf "com.example.player\tMovie Player\t2.4\t1048576\ncom.example.reader\tBook Reader\t1.0\t2048\ncom.example.notes\tTabs & Notes\t1.0\t0\n"
+    # A phone about to be sold, for the Wipe Check.
+    [ -n "$FAKE_WIPE" ] && printf "com.google.Authenticator\tAuthenticator\t4.2\t100\nnet.whatsapp.WhatsApp\tWhatsApp\t26.1\t100\ncom.phonepe.PhonePeApp\tPhonePe\t26.1\t100\ncom.google.paisa\tGoogle Pay\t26.1\t100\ncom.sbi.lotusintouch\tYONO SBI\t3.1\t100\nin.gov.uidai.pehchaan\tAadhaar\t1.4\t100\ncom.8bit.bitwarden\tBitwarden\t26.1\t100\ncom.example.coopbank\tTown Co-op Bank\t1.0\t100\n"
+    exit 0 ;;
   --install)
     case "$2" in
       *.ipa) [ -f "$2" ] || { echo "ERROR: could not open the file" >&2; exit 1; }

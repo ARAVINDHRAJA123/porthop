@@ -13,10 +13,17 @@ Both apps follow the system's light or dark mode live, or can be fixed to either
 1. Open **PortHop** (it is copied into Applications by `./build.sh --install`).
 2. Plug in the iPhone, iPad or Android device, unlock it and tap **Trust** (**Allow** on Android). It appears by itself. With two devices plugged in, switch between them from the device menu at the top left.
 3. **Shores** is the main screen: the device's photo groups on the left (Hidden, Library, Videos, Screenshots, your albums), places to copy them on the right (Pictures, each external drive, folders used before). Drag a group onto a place, or click a place and pick a group. The copy then hops across the middle.
-4. Click a group to look inside: filter, search, drag across its month-by-month timeline to pick a stretch of time, select items, and copy just those.
+4. Click a group to look inside: filter, search, sort (date, size, video length, name, resolution, kind), drag across its month-by-month timeline to pick a stretch of time, select items, and copy just those.
 5. Or type what you want into **Ask PortHop** at the top (⌘K), for example "hidden videos from 2024 over 100 MB to T7".
 
 Copying again into the same folder is safe: files with the same name and exact size are recognised and skipped, and nothing is ever overwritten. The summary shows what was copied, what was already there and anything that couldn't be copied.
+
+- The copy sheet says how many items are in the folder already and how many are new before anything starts.
+- **Not Copied Yet**, inside a group, shows only what isn't on this Mac or a connected drive yet.
+- **See What Was Copied** on Shores opens the last summary again. *Undo This Copy…* moves just the files that copy made to the Trash; files that were there before, or changed since, stay.
+- **Eject** in the summary and in a drive's menu says when it is safe to unplug.
+- A saved hop can be renamed or pointed at another folder from its **…** menu.
+- Closing the window or quitting while something is running asks first, and the Dock icon shows how far it is.
 
 | | |
 |---|---|
@@ -42,6 +49,10 @@ Copying again into the same folder is safe: files with the same name and exact s
 
 Any drive the Mac can write to works (APFS, Mac OS Extended, exFAT, FAT32): pen drives, SSDs, hard disks. They show up as one-click destinations. FAT32 cannot hold files over 4 GB; the app warns before copying. NTFS drives are read-only on macOS and are shown as such.
 
+## When something goes wrong
+
+A copy, backup, install or download that doesn't get through shows what happened, numbered steps to put it right, and a button that does it again: *Try Again*, *Carry On Copying* (only what is left is copied) or *Copy Those Again*. If the device was unplugged, the button waits until that same device is back. If the drive was pulled out or is full, PortHop says so, and carries on once it is back or copies the rest to another folder. A transfer in Files or Music that you stop can be taken up again with *Carry On*. Nothing appears after plugging in? *Plugged in, but nothing happens?* on the first screen has the steps.
+
 ## Device details
 
 Click the device card on Shores, or open the device menu at the top left, for battery health and charge cycles, storage, device identifiers with Copy All, and Restart and Sleep. Screen transitions can be turned off in the settings menu (top right) or under View ▸ Animated Screen Transitions.
@@ -60,11 +71,13 @@ The device menu (top left) and the device screen also open these:
 
 **An iPhone and an Android phone at once:** with both plugged in, the Android phone appears under *Hop them to* on Shores. Drop a group on it and the photos and videos go into the phone's DCIM ▸ PortHop ▸ <group> folder (HEIC converted to JPEG unless you untick it), where its Gallery and Google Photos find them. Items already there are skipped.
 
-**Removing what was copied:** the copy sheet can *Remove from the iPhone after copying*. When the copy is done PortHop asks once more, then removes only items whose copy in the folder is complete, through the same camera route Image Capture uses, so the Photos library on the iPhone stays correct (Live Photos and edited items only when their video or edit was copied too; Hidden and iCloud-only items stay). After copying folders from an Android phone, *Remove from Phone…* does the same, file by file, only where the copy on the Mac has the same size.
+**Removing what was copied:** the copy sheet can *Remove from the iPhone after copying*. When the copy is done PortHop asks once more, then removes only items whose copy in the folder is complete, through the same camera route Image Capture uses, so the Photos library on the iPhone stays correct (Live Photos and edited items only when their video or edit was copied too; Hidden and iCloud-only items stay). If the iPhone is locked, PortHop says so and carries on once it is unlocked; if something stops it, *Try Again* continues with what is left. After copying folders from an Android phone, *Remove from Phone…* does the same, file by file, only where the copy on the Mac has the same size.
 
-These have been tested against simulated phones only, not yet on real devices.
+These have been tested against simulated phones only, except removing copied items from an iPhone, which has worked on a real one.
 
 ## Sending files to the device
+
+**Files** (Android storage, an app's shared folder, an iPhone's media area) sorts by name, size, date or kind from the menu above the list or by clicking a column heading; folders stay on top. *Search this folder* narrows the list, and *Open* shows a file without saving it anywhere first. Android photos and videos open there.
 
 Shores lists apps that share a folder (for example video players and document readers) under "Send files to apps". Open one to drag files in from Finder, create folders, or copy its files back to the Mac. Files dropped from Finder onto the device's side of Shores go to an app of your choice. Existing files are never overwritten. Photos cannot be added to the Photos library this way; iOS does not allow it over this connection.
 
@@ -86,6 +99,8 @@ Tested against a simulated phone only; not yet verified on a real Android device
 A device whose photo library can't be read (locked, busy, or a broken screen) still opens, straight on Backups: backups, device details and files don't need the library. See `docs/FAQ.md` for backing up a device with a broken screen.
 
 **Backups** makes a standard full device backup (the format Finder uses) into a folder or external drive of your choice; later runs only copy changes. *Back up when plugged in, once a day* runs it by itself when the phone connects and has no backup from the last 20 hours (iOS asks for the passcode on the phone to start a backup). *Also back up over Wi-Fi, once a day* turns on the iPhone's own *Show this iPhone when on Wi-Fi* setting (while it's plugged in) and from then on, while PortHop is open, backs up an iPhone that was backed up here before whenever it's on the same Wi-Fi without the cable. *Keep earlier versions* keeps the previous backup as a dated snapshot before each new one: on APFS drives it is a clone, so it takes almost no extra space; the newest 7 are kept and can be restored like any backup. **Restore…** on a backup puts it back onto the connected device, replacing its settings and app data; it needs Find My turned off and asks for a typed confirmation first. A full backup, a dropped cable part-way and the backup check have been tried on a real iPad (iPadOS 27.2.1, about 50,000 files); restore has not been tried on a real device yet.
+
+Each backup in the list shows its size, and its bin button moves it to the Trash after asking.
 
 The Backups screen is built for bad days:
 - **It carries on by itself.** If the cable drops, the device restarts or its screen locks part-way, the backup waits up to 15 minutes for it to come back and continues from where it stopped (the files already received are kept). The Mac is kept awake while it runs.
@@ -117,6 +132,19 @@ Password-protected (encrypted) backups are supported: the app asks for the backu
 
 Putting photos back on the phone is not supported: iOS doesn't let a computer return photos to the Photos library as they were. Copy them out to a folder instead, then import them however you like.
 
+## Safe to Wipe
+
+**Safe to Wipe** (*Wipe Check* in the sidebar, free) is for the day you sell, trade in or reset a phone.
+
+1. **Connect the old phone.** PortHop reads which apps are on it and lists the ones that keep something only there: authenticator codes, chats, crypto wallets, password managers, notes and recordings, then bank, UPI and ID apps that have to be registered again. It also checks how many photos are not in your Vault, whether there is a finished backup, and whether Find My is on.
+2. **Work through the list.** Each app comes with the steps for the phone you're moving to (iPhone or Android, either way round), with a link to the maker's own help page where there is one. Tick each off as you move it. The list is kept between visits and can be saved as a PDF.
+3. **Connect the new phone.** The list shows which of those apps aren't on it yet.
+4. **The last steps** cover what the next owner needs: signing out so the phone isn't locked to you, the SIM, and where the erase button is.
+
+PortHop can't see inside other apps, so a tick means you moved it, not that PortHop checked. It never erases a phone, and no list can know every app: look through the phone once more before you wipe it. Everything runs offline; the list stays on this computer and holds the phones' names, their app names and counts, not your messages, codes or account addresses.
+
+What PortHop knows about each app is in `wipecheck/apps.json`, shared by both editions. Corrections are welcome: apps change their steps.
+
 ## Android tune-up
 
 **Tune-up** (device menu, Android phones) makes budget phones feel quicker without rooting them, and can always be undone.
@@ -130,7 +158,7 @@ PortHop never touches the system interface, phone calls, Google Play services or
 
 ## PortHop Pro
 
-Everything about safety and your own data stays free: copying, albums and search, the spyware check, the phone report, browsing, checking and restoring a vault, measuring a phone, and undoing a tune-up. **PortHop Pro** adds:
+Everything about safety and your own data stays free: copying, albums and search, the spyware check, Safe to Wipe, the phone report, browsing, checking and restoring a vault, measuring a phone, and undoing a tune-up. **PortHop Pro** adds:
 
 - backing up into the Vault;
 - switching apps off in the tune-up;
@@ -145,7 +173,7 @@ PortHop is open source (MIT): Pro pays for signed builds, updates and support, a
 
 ## Not tested yet
 
-PortHop has been tried on real hardware only with an iPhone 15 Pro Max on iOS 27.2, connected to an Apple Silicon Mac with macOS 27.2: copying photos and videos, and reading the library. Everything below has run only against the simulated phones in `Tests/`:
+PortHop has been tried on real hardware only with an iPhone 15 Pro Max on iOS 27.2, connected to an Apple Silicon Mac with macOS 27.2: copying photos and videos, removing copied videos from the iPhone, and reading the library. Everything below has run only against the simulated phones in `Tests/`:
 
 - **Phones:**
   - every other iPhone, and every iPad;
@@ -158,6 +186,7 @@ PortHop has been tried on real hardware only with an iPhone 15 Pro Max on iOS 27
 - **Features:**
   - the Vault, including the APFS Browse folder and exFAT drives;
   - the tune-up;
+  - Safe to Wipe: the app list, Find My state and account count from a real phone, and each app's steps carried out from start to finish;
   - PortHop Pro keys bought through a store;
   - restoring a backup;
   - turning on backup passwords from PortHop on a real device;
@@ -165,7 +194,7 @@ PortHop has been tried on real hardware only with an iPhone 15 Pro Max on iOS 27
   - the phone's screen;
   - app installs;
   - music and ringtones;
-  - removing copied items from a phone;
+  - removing copied files from an Android phone;
   - Wi-Fi backups;
   - updates that install themselves;
   - the command line on Windows;
@@ -176,7 +205,7 @@ Each of these is listed here until someone has tried it on a real device.
 
 ## What it does not do (yet)
 
-- Live Photos export as the still image unless **Include Live Photo videos** is on.
+- Live Photos export as the still image unless **Include Live Photo videos** is on. Copying them again with it on adds the missing videos.
 - Originals stored only in iCloud are reported as not copied.
 - Wi-Fi: phones on the same Wi-Fi can be included from the ⋯ menu (*Also find phones on Wi-Fi*). It is off by default because reading a whole library over Wi-Fi is much slower than USB.
 
@@ -217,8 +246,8 @@ PortHop is released under the MIT licence (see `LICENSE`). The bundled open-sour
 ## Working on the code
 
 - `swift build` (or opening this folder in Xcode) builds and indexes the Mac app incrementally; `./build.sh` still makes the finished `PortHop.app`.
-- `Tests/golden` holds test cases shared by both editions (Ask PortHop requests, folder and file-name patterns, update versions, and small JPEG/HEIC/MOV files for location removal); `Tests/run_tests.sh` and `windows/npm test` both run them, so the Mac and Windows code can't quietly drift apart.
-- The Mac sources are split by job: `Models`, `Device`, `Catalog`, `Exporter`, `LocationScrubber`, `Thumbnails`, `Volumes`, `Backup`, `Ask`, `Updates`, `Spyware`, `ScreenStream`, `Music`, `Apps`, `Cleanup`, `Vault`, `TuneUp` and `Licence` for the engine (`ManagerPro` and `ProViews` drive the Vault, the tune-up and PortHop Pro), `Manager` plus `ManagerHops`, `ManagerDevice`, `ManagerFiles` and `ManagerTools` for app state, and one file per screen for the interface (`ToolsViews` holds the phone tools). `CLI/main.swift` is the command line. The Windows page is split the same way under `windows/renderer/` (`tools.js` for the phone tools, `h264.js` and `m4a.js` for the screen and ringtones), with `windows/tools-main.js` and `windows/pro-main.js` as its main-process side (`renderer/pro.js` for the Vault, the tune-up and Pro; `core/vault.js`, `core/tuneup.js` and `core/licence.js` for their engines) and `windows/cli.js` as its command line. Brand profiles for the tune-up are in `profiles/`, shared by both apps.
+- `Tests/golden` holds test cases shared by both editions (Ask PortHop requests, folder and file-name patterns, update versions, Safe to Wipe lists, failure messages with their steps, what counts as copied already, and small JPEG/HEIC/MOV files for location removal); `Tests/run_tests.sh` and `windows/npm test` both run them, so the Mac and Windows code can't quietly drift apart.
+- The Mac sources are split by job: `Models`, `Device`, `Catalog`, `Exporter`, `LocationScrubber`, `Thumbnails`, `Volumes`, `Backup`, `Trouble` (what went wrong and what to do about it), `Ask`, `Updates`, `Spyware`, `ScreenStream`, `Music`, `Apps`, `Cleanup`, `Already` (what a folder holds already, and undoing a copy), `PhoneCamera`, `Vault`, `TuneUp`, `WipeCheck` and `Licence` for the engine (`ManagerPro` and `ProViews` drive the Vault, the tune-up and PortHop Pro, `ManagerWipe` and `WipeViews` Safe to Wipe), `Manager` plus `ManagerHops`, `ManagerDevice`, `ManagerFiles`, `ManagerTools` and `ManagerCare` (quitting safely, undo, eject, what is copied already) for app state, and one file per screen for the interface (`ToolsViews` holds the phone tools). `CLI/main.swift` is the command line. The Windows page is split the same way under `windows/renderer/` (`tools.js` for the phone tools, `h264.js` and `m4a.js` for the screen and ringtones), with `windows/care-main.js`, `windows/tools-main.js` and `windows/pro-main.js` as its main-process side (`renderer/pro.js` for the Vault, the tune-up and Pro; `core/vault.js`, `core/tuneup.js` and `core/licence.js` for their engines; `wipe-main.js`, `renderer/wipe.js` and `core/wipecheck.js` for Safe to Wipe) and `windows/cli.js` as its command line. Brand profiles for the tune-up are in `profiles/`, shared by both apps.
 - `Helpers/applist.c` is PortHop's own small iPhone helper (MIT): the app list, installing and removing apps, and the Wi-Fi setting. Both `build_tools.py` and `windows/fetch-tools.py` compile it.
 
 ## Publishing a release

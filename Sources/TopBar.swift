@@ -32,15 +32,6 @@ struct DevicePill: View {
                     Divider().padding(.vertical, 4)
                 }
                 row("Battery and device details", "heart.text.square") { m.selection = "nav_device" }
-                if !m.isAndroid { row("Backups", "clock.arrow.circlepath") { m.selection = "nav_backup" } }
-                row(m.isAndroid ? "Phone storage" : "Media files", "folder") { m.selection = "nav_files" }
-                row("Screen", "rectangle.on.rectangle") { m.selection = "nav_screen" }
-                row("Apps", "square.grid.2x2") { m.selection = "nav_apps" }
-                if !m.isAndroid { row("Music & ringtones", "music.note") { m.selection = "nav_music" } }
-                row("Spyware check", "checkmark.shield") { m.selection = "nav_check" }
-                row("Vault", "externaldrive.fill.badge.timemachine") { m.selection = "nav_vault" }
-                if m.isAndroid { row("Tune-up", "gauge.with.dots.needle.67percent") { m.selection = "nav_tuneup" } }
-                Divider().padding(.vertical, 4)
                 row("Refresh", "arrow.clockwise") { m.connect(silent: false) }.disabled(m.isExporting)
             }
             .padding(10)
@@ -224,6 +215,24 @@ struct UpdateBadge: View {
     }
 }
 
+/// Looks for a device again, or reads the open folder again. It lives in the window's own toolbar rather than on those pages, so
+/// a page's entrance animation can't move it.
+struct RefreshButton: View {
+    @ObservedObject var m: DeviceManager
+    var body: some View {
+        let files = m.isReady && RailItem.owner(of: m.selection) == "nav_files"
+        if !m.isReady || files {
+            Button { if files { m.browse(m.afcPath) } else { m.connect(silent: false) } } label: {
+                Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.secondary).frame(width: 30, height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(files && m.afcBusy)
+            .help(files ? "Read this folder again" : "Look for a device again")
+            .accessibilityLabel("Refresh")
+        }
+    }
+}
+
 struct SettingsMenu: View {
     @ObservedObject var m: DeviceManager
     @AppStorage("modernTransitions") private var modern = true
@@ -231,7 +240,6 @@ struct SettingsMenu: View {
     var body: some View {
         Menu {
             Button(m.isPro ? "PortHop Pro" : "PortHop Pro…") { m.selection = "nav_pro" }
-            Button("Vault…") { m.selection = "nav_vault" }
             Divider()
             Toggle("Animated screen transitions", isOn: $modern)
             Divider()

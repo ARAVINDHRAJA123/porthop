@@ -20,7 +20,8 @@ enum Theme {
     static let line = Color(nsColor: .separatorColor)
     static let text = Color(nsColor: .labelColor)
     static let secondary = Color(nsColor: .secondaryLabelColor)
-    static let faint = Color(nsColor: .tertiaryLabelColor)
+    /// Small supporting text: quieter than `secondary`, but still readable in both modes.
+    static let faint = dynamic(NSColor.black.withAlphaComponent(0.52), NSColor.white.withAlphaComponent(0.5))
     static let accent = Color(nsColor: .systemBlue)
     static let accentLight = dynamic(rgb(0x3D8BFF), rgb(0x7DB8FF))
     static let accentDeep = dynamic(rgb(0x0058D0), rgb(0x1F66EB))
@@ -52,8 +53,6 @@ enum Theme {
 
 // MARK: - Building blocks
 
-/// An icon in Apple's own style: a colour tile lit from above with a glassy rim, carrying an SF Symbol.
-/// On macOS 26 and later the symbol uses SF Symbols 7's gradient rendering, as Apple's apps do.
 /// An icon the way Apple's own apps draw them: the SF Symbol itself, in the item's colour with Apple's hierarchical shading.
 /// Small icons are the bare symbol (as in Finder's sidebar); larger ones sit in a quiet tinted well. No gloss, no shadow.
 struct IconTile: View {
@@ -198,7 +197,7 @@ extension View {
 struct ShoreLabel: View {
     let text: String
     var body: some View {
-        Text(text.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(0.9).foregroundStyle(Theme.faint)
+        Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.secondary)
     }
 }
 
@@ -206,5 +205,18 @@ struct ShoreLabel: View {
 struct ShoreBackground: View {
     var body: some View {
         Theme.bg.ignoresSafeArea()
+    }
+}
+
+/// Pages scroll under the see-through top bar; this fades them out there, so nothing shows half-cut behind its buttons.
+struct TopFade: View {
+    var body: some View {
+        GeometryReader { g in
+            let bar = g.safeAreaInsets.top
+            LinearGradient(stops: [.init(color: Theme.bg, location: 0), .init(color: Theme.bg, location: 0.6), .init(color: Theme.bg.opacity(0), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: bar + 10).offset(y: -bar)
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }

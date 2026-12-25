@@ -70,6 +70,8 @@ h3 { font: 600 14px/20px var(--ph-font) !important; letter-spacing: 0; }
 .btn:active:not(:disabled) { transform: scale(.98); border-radius: 4px !important; }
 .btn.primary { background: var(--md-primary); color: var(--md-on-primary); border-color: transparent; font-weight: 600 !important; }
 .btn.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--md-primary) 90%, var(--md-surface)); }
+.tr.sel { background: color-mix(in srgb, var(--md-primary) 16%, transparent); color: var(--md-on-surface); }
+.btn:disabled { background: color-mix(in srgb, var(--md-on-surface) 12%, transparent); color: color-mix(in srgb, var(--md-on-surface) 38%, transparent); border-color: transparent; }
 .btn::after, .chip::after, .tb-btn::after, .split-main::after, .split-menu::after { border-radius: inherit; }
 .tb-btn { width: 36px; height: 36px; }
 .ask { height: 36px; border-radius: 4px !important; border: 1px solid var(--ph-stroke-strong); border-bottom-color: var(--md-outline); }

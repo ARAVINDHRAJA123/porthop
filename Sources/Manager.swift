@@ -43,6 +43,8 @@ final class DeviceManager: ObservableObject {
     @Published private(set) var visibleBytes: Int64 = 0
     @Published private(set) var visibleVideoCount = 0
     @Published private(set) var isFiltering = false
+    /// True from choosing a group until its list is ready, so a big group isn't called empty for a moment.
+    @Published private(set) var isOpening = false
     @Published var selectedIDs: Set<Int64> = [] { didSet { if oldValue != selectedIDs { updateSelectedBytes() } } }
     private(set) var selectedBytes: Int64 = 0
     @Published var previewAsset: PhotoAsset?
@@ -53,18 +55,29 @@ final class DeviceManager: ObservableObject {
     /// Android: folders of photos and videos from the phone's media index, shown as albums.
     @Published var androidAlbums: [Android.MediaAlbum] = []
     @Published var exportRequest: ExportRequest?
-    @Published var isExporting = false { didSet { updateAwake() } }
+    @Published var isExporting = false { didSet { updateAwake(); if oldValue && !isExporting { refreshVolumes() } } }
     @Published var isStopping = false
-    @Published var progress = ExportProgress()
-    @Published var summary: ExportSummary?
+    @Published var progress = ExportProgress() { didSet { if isExporting { DockProgress.show(workFraction) } } }
+    @Published var summary: ExportSummary? { didSet { if let summary { lastCopy = summary } } }
+    /// The newest copy's result, to look at again after its window was closed.
+    @Published var lastCopy: ExportSummary?
+    /// Copies after which something was removed from the phone: their files are never offered for the Trash.
+    var removedAfter = Set<UUID>()
+    @Published var undoing = false
+    @Published var undone: (copy: UUID, text: String)?
+    /// How to carry on with what was stopped, by page.
+    @Published var carryOn: [Setback.Area: @MainActor () -> Void] = [:]
     var job: ExportJob?
 
     // File browser (media area or one app's shared folder)
     @Published var afcApp: String?
     @Published var afcRoot = "/"
     @Published var afcPath = "/"
-    @Published var afcEntries: [AFCFileEntry] = []
-    @Published var afcGeneration = 0
+    @Published private(set) var afcEntries: [AFCFileEntry] = []
+    @Published private(set) var afcGeneration = 0
+    @Published private(set) var fileSort: FileSort = .name
+    @Published private(set) var fileSortAscending = true
+    private var afcListed: [AFCFileEntry] = []
     @Published var afcSelection: Set<String> = []
     @Published var afcLoading = false
     @Published var afcBusy = false { didSet { updateAwake() } }
@@ -79,11 +92,11 @@ final class DeviceManager: ObservableObject {
         if let saved = UserDefaults.standard.string(forKey: "backupFolder")
             ?? UserDefaults(suiteName: "com.local.iPhoneAlbumExtractor.v2")?.string(forKey: "backupFolder") { return URL(fileURLWithPath: saved) }
         return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("iPhone Backups")
-    }() { didSet { UserDefaults.standard.set(backupFolder.path, forKey: "backupFolder"); refreshBackups() } }
+    }() { didSet { if !uiTestBuild { UserDefaults.standard.set(backupFolder.path, forKey: "backupFolder") }; refreshBackups() } }   // a test's folder must never become the real app's
     @Published var backups: [BackupEntry] = []
     @Published var backupRunning = false { didSet { updateAwake() } }
     @Published var backupStopping = false
-    @Published var backupPercent: Double? = nil
+    @Published var backupPercent: Double? = nil { didSet { DockProgress.show(workFraction) } }
     @Published var backupPhase = ""
     @Published var backupStarted: Date? = nil
     @Published var backupMessage = ""
@@ -119,6 +132,11 @@ final class DeviceManager: ObservableObject {
     @Published var dataUnlocking = false
     var dataToken = 0
 
+    // Safe to Wipe: the list being worked through, and the phone being read for it
+    @Published var wipe = WipeCheck.load()
+    @Published var wipeReading: String?
+    @Published var wipeMessage = ""
+
     private var pollTimer: Timer?
     private var busy = false
 
@@ -137,8 +155,8 @@ final class DeviceManager: ObservableObject {
     var isReady: Bool { phase == .ready }
     var isIPad: Bool { details.productType.hasPrefix("iPad") }
     var isAndroid: Bool { device?.isAndroid == true }
-    /// Pages that work with no phone connected: the vault and PortHop Pro.
-    var standalonePage: Bool { ["nav_vault", "nav_pro"].contains(selection ?? "") }
+    /// Pages that work with no phone connected: the vault, Safe to Wipe and PortHop Pro.
+    var standalonePage: Bool { ["nav_vault", "nav_wipe", "nav_pro"].contains(selection ?? "") }
     var deviceKind: String { isAndroid ? "Android device" : (isIPad ? "iPad" : "iPhone") }
     var osName: String { isAndroid ? "Android" : (isIPad ? "iPadOS" : "iOS") }
     var canPower: Bool { isAndroid ? tools?.adb != nil : tools?.diagnostics != nil }
@@ -172,13 +190,32 @@ final class DeviceManager: ObservableObject {
         refilter()
     }
 
+    /// Shows a folder's listing in the chosen order.
+    func showFiles(_ listed: [AFCFileEntry]) {
+        afcListed = listed
+        afcEntries = FileSort.sorted(listed, by: fileSort, ascending: fileSortAscending)
+        afcGeneration += 1
+    }
+
+    func setFileSort(_ field: FileSort, ascending: Bool) {
+        guard field != fileSort || ascending != fileSortAscending else { return }
+        fileSort = field
+        fileSortAscending = ascending
+        showFiles(afcListed)
+    }
+
     private func selectionChanged() {
         selectedIDs.removeAll()
         if selection == "nav_backup" { refreshBackups() }
         else if selection == "nav_files" { openBrowser(app: nil) }
         else if let s = selection, s.hasPrefix("bk:"), let kind = BackupKind(rawValue: String(s.dropFirst(3))) { openData(kind) }
         else if let s = selection, s.hasPrefix("app:") { openBrowser(app: String(s.dropFirst(4))) }
-        else { resetLensFilters(); refilter() }
+        else {
+            resetLensFilters()
+            isOpening = true
+            if !visibleAssets.isEmpty { visibleAssets = []; visibleGeneration += 1 }   // not the last group's photos under this one's name
+            refilter()
+        }
     }
 
     private func updateSelectedBytes() {
@@ -193,7 +230,7 @@ final class DeviceManager: ObservableObject {
         let token = filterToken
         guard let album = currentAlbum else { apply([], token: token); return }
         let source = album.assets
-        let filter = mediaFilter, field = sortField, asc = sortAscending, range = dateRange, minB = minBytes
+        let filter = mediaFilter, field = sortField, asc = sortAscending, range = dateRange, minB = minBytes, copied = onlyNew ? copiedIDs : []
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let compute: @Sendable () -> [PhotoAsset] = {
             var list = source
@@ -201,6 +238,7 @@ final class DeviceManager: ObservableObject {
             if !q.isEmpty { list = list.filter { $0.searchKey.contains(q) } }
             if let range { list = list.filter { $0.dateCreated.map(range.contains) ?? false } }
             if minB > 0 { list = list.filter { $0.fileSize >= minB } }
+            if !copied.isEmpty { list = list.filter { !copied.contains($0.id) } }
             return SortField.sorted(list, by: field, ascending: asc)
         }
         if source.count < 3000 && !debounce {
@@ -223,6 +261,7 @@ final class DeviceManager: ObservableObject {
         visibleVideoCount = list.reduce(0) { $0 + ($1.isVideo ? 1 : 0) }
         visibleGeneration += 1
         isFiltering = false
+        isOpening = false
         updateSelectedBytes()
     }
 
@@ -231,6 +270,7 @@ final class DeviceManager: ObservableObject {
     func start() {
         BackupReader.purgeTemp()
         refreshLicence()
+        refreshVolumes()
         connect(silent: false)
         checkForUpdatesIfDue()
         startWiFiBackupWatch()
@@ -286,15 +326,18 @@ final class DeviceManager: ObservableObject {
         smartAlbums = []; userAlbums = []; peopleAlbums = []; catalogWarnings = []; apps = []
         if newPhase == .noDevice { autoRanFor = nil; autoBackupRanFor = nil; vaultAutoRanFor = nil; autoQueue = [] }
         selectedIDs.removeAll()
-        afcEntries = []; afcPath = "/"; afcGeneration += 1
+        showFiles([]); afcPath = "/"
         previewAsset = nil
         refilter()
         phase = newPhase
     }
 
-    func connect(silent: Bool) {
+    /// `gone`: items just removed, left out even if the phone's own library hasn't caught up with that yet.
+    func connect(silent: Bool, without gone: Set<Int64> = []) {
         guard !busy, !isExporting, !afcBusy, !backupRunning else { return }
         busy = true
+        // A device that is already open is read again behind its pages: they stay up, and only what changed on it changes.
+        let open = silent && isReady ? device : nil
         if !silent { phase = .searching }
         Task.detached {
             guard let tools = Tools.locate() else {
@@ -309,9 +352,10 @@ final class DeviceManager: ObservableObject {
             }
             var names: [String: String] = [:]
             if found.count > 1 { for d in found { names[d.udid] = DeviceManager.label(d, tools) } }
-            let foundNames = names
+            let foundNames = names, quiet = device == open
             if device.isAndroid {
                 guard !device.unauthorized, let info = Android.details(device, tools: tools) else {
+                    if quiet { await self.finish {}; return }   // unplugged or asleep: the regular check notices
                     await self.finish {
                         self.tools = tools
                         self.reset(to: .needsTrust(device.unauthorized
@@ -327,11 +371,15 @@ final class DeviceManager: ObservableObject {
                     self.device = device
                     self.devices = found
                     self.deviceNames = foundNames.merging([device.udid: info.name]) { _, new in new }
+                    if quiet {
+                        if self.selection == "nav_files", !self.afcBusy { self.browse(self.afcPath, keepMessage: true) }
+                        return
+                    }
                     self.smartAlbums = []; self.userAlbums = []; self.peopleAlbums = []; self.catalogWarnings = []; self.apps = []
                     self.selectedIDs.removeAll()
                     self.refilter()
                     self.restartingSince = nil; self.phase = .ready
-                    if !["nav_home", "nav_device", "nav_vault", "nav_pro"].contains(self.selection ?? "") { self.selection = "nav_home" }
+                    if !["nav_home", "nav_device", "nav_vault", "nav_wipe", "nav_pro"].contains(self.selection ?? "") { self.selection = "nav_home" }
                     self.runLaunchAction()
                     self.runAutoVaultIfDue()
                 }
@@ -340,6 +388,7 @@ final class DeviceManager: ObservableObject {
                 return
             }
             guard let info = AFC.details(device, tools: tools) else {
+                if quiet { await self.finish {}; return }
                 await self.finish {
                     self.tools = tools
                     self.reset(to: .needsTrust("Unlock your iPhone or iPad and tap Trust when it asks."))
@@ -350,7 +399,7 @@ final class DeviceManager: ObservableObject {
                 self.tools = tools
                 self.deviceName = info.name
                 self.details = info.details
-                self.phase = .loading("Reading the photo library from \(info.name)…")
+                if !quiet { self.phase = .loading("Reading the photo library from \(info.name)…") }
             }
 
             let temp = FileManager.default.temporaryDirectory.appendingPathComponent("PortHop-db-\(UUID().uuidString)", isDirectory: true)
@@ -363,13 +412,14 @@ final class DeviceManager: ObservableObject {
             _ = Shell.run(tools.afc, device.baseArgs, stdin: cmds + "quit\n", timeout: 600)
             let dbURL = temp.appendingPathComponent("Photos.sqlite")
             guard AFC.fileSize(dbURL) > 0 else {
+                if quiet { await self.finish {}; return }   // what was read before still stands
                 await self.finish {
                     self.readyWithoutPhotos(device, found: found, names: foundNames, name: info.name,
                                             why: "\(info.name)'s photo library couldn't be read (it may be locked). Backups, device details and files still work; unlock it and choose Refresh for photos.")
                 }
                 return
             }
-            await MainActor.run { self.phase = .loading("Organising albums…") }
+            if !quiet { await MainActor.run { self.phase = .loading("Organising albums…") } }
             var result = CatalogReader.load(path: dbURL.path)
             if case .failure = result {
                 // A journal caught half-written while the phone was busy can make the copy unreadable: read it without the journal.
@@ -380,6 +430,18 @@ final class DeviceManager: ObservableObject {
                 }
             }
 
+            if quiet {
+                guard case .success(var cat) = result else { await self.finish {}; return }
+                cat.smart = Self.without(gone, cat.smart); cat.user = Self.without(gone, cat.user); cat.people = Self.without(gone, cat.people)
+                let fresh = cat
+                await self.finish {
+                    self.devices = found
+                    self.deviceNames = foundNames.merging([device.udid: info.name]) { _, new in new }
+                    self.catalogWarnings = fresh.warnings
+                    self.show(fresh.smart, fresh.user, fresh.people)
+                }
+                return
+            }
             await self.finish {
                 switch result {
                 case .success(let cat):
@@ -392,6 +454,7 @@ final class DeviceManager: ObservableObject {
                     self.catalogWarnings = cat.warnings
                     self.schemaLabel = cat.schemaLabel
                     self.selectedIDs.removeAll()
+                    self.refreshCopied()
                     if self.selection == nil || ((self.selection ?? "").hasPrefix("album_") && self.currentAlbum == nil) { self.selection = "nav_home" }
                     self.refilter()
                     self.restartingSince = nil; self.phase = .ready
@@ -406,6 +469,28 @@ final class DeviceManager: ObservableObject {
                                             why: "iOS \(info.details.iosVersion) stores its photo library in a format PortHop doesn't understand yet (\(why)) Backups, device details and files still work.")
                 }
             }
+        }
+    }
+
+    /// Puts newer albums in place of the ones on screen: the open page, its filters and what is still there of the selection stay.
+    private func show(_ smart: [AlbumCategory], _ user: [AlbumCategory], _ people: [AlbumCategory]) {
+        smartAlbums = smart; userAlbums = user; peopleAlbums = people
+        refreshCopied()
+        if let s = selection, !["nav_", "app:", "bk:"].contains(where: s.hasPrefix), currentAlbum == nil { selection = "nav_home"; return }
+        if !selectedIDs.isEmpty { selectedIDs.formIntersection(currentAlbum?.assets.map(\.id) ?? []) }
+        refilter()
+    }
+
+    /// Takes removed items off the screen at once, before the library is read again.
+    func forget(_ gone: Set<Int64>) { show(Self.without(gone, smartAlbums), Self.without(gone, userAlbums), Self.without(gone, peopleAlbums)) }
+
+    /// The albums without these items. Recently Deleted keeps them: that is where the phone may have put them.
+    nonisolated private static func without(_ gone: Set<Int64>, _ albums: [AlbumCategory]) -> [AlbumCategory] {
+        gone.isEmpty ? albums : albums.compactMap { a in
+            guard a.id != "smart_trashed" else { return a }
+            let left = a.assets.filter { !gone.contains($0.id) }
+            if left.count == a.assets.count { return a }
+            return left.isEmpty && !a.isSmart ? nil : AlbumCategory(id: a.id, title: a.title, icon: a.icon, isSmart: a.isSmart, assets: left)
         }
     }
 
@@ -447,6 +532,11 @@ final class DeviceManager: ObservableObject {
         didRunLaunchAction = true
         if action == "sheet" { requestExport(selectedOnly: false) }
         else if action == "preview" { previewAsset = visibleAssets.first }
+        else if action.hasPrefix("remove:") {   // copies one album with "Remove after copying" on
+            let parts = action.dropFirst(7).split(separator: ":", maxSplits: 1).map(String.init)
+            options.removeAfterCopy = true
+            if parts.count == 2, let album = allAlbums.first(where: { $0.id == parts[0] }) { startExport(album.assets, to: URL(fileURLWithPath: parts[1])) }
+        }
         else if action.hasPrefix("export:") { startExport(visibleAssets, to: URL(fileURLWithPath: String(action.dropFirst(7)))) }
         else if action.hasPrefix("folder:") { openFolder(String(action.dropFirst(7))) }
         else if action.hasPrefix("power:") { power(String(action.dropFirst(6))) }
@@ -473,6 +563,28 @@ final class DeviceManager: ObservableObject {
 
     @Published var dateRange: ClosedRange<Date>? { didSet { if oldValue != dateRange { refilter() } } }
     @Published var minBytes: Int64 = 0 { didSet { if oldValue != minBytes { refilter() } } }
+    /// Items with a copy in a folder PortHop knows, and whether only the others show.
+    @Published private(set) var copiedIDs = Set<Int64>()
+    @Published var onlyNew = false { didSet { if oldValue != onlyNew { refilter() } } }
+    var copiedToken = 0
+
+    func setCopied(_ found: Set<Int64>) {
+        guard found != copiedIDs else { return }
+        copiedIDs = found
+        if onlyNew { refilter() }
+    }
+
+    /// ⌘R: the open folder or list again, or the device.
+    func refreshPage() {
+        guard isReady || !standalonePage else { return }
+        switch selection ?? "" {
+        case let s where isReady && (s == "nav_files" || s.hasPrefix("app:")): if !afcBusy { browse(afcPath) }
+        case "nav_backup" where isReady: refreshBackups(); refreshBackupPreflight()
+        case "nav_music" where isReady: loadMusic()
+        case "nav_apps" where isReady: loadApps()
+        default: if underway == nil { connect(silent: isReady) }
+        }
+    }
     /// Where the next copy goes when the user picked a place first (on Shores, in a group, or by asking).
     @Published var pendingDestination: URL?
     /// Where the running copy is going, so its card on Shores can show it receiving.
@@ -480,9 +592,21 @@ final class DeviceManager: ObservableObject {
     @Published private(set) var volumes: [VolumeInfo] = VolumeInfo.external()
     @Published private(set) var recentDestinations: [String] = UserDefaults.standard.stringArray(forKey: "recentDestinations") ?? []
     @Published private(set) var lastHop = UserDefaults.standard.string(forKey: "lastHop") ?? ""
-    private var pendingUploads: [URL] = []
+    var pendingUploads: [URL] = []
 
-    func refreshVolumes() { volumes = VolumeInfo.external() }
+    /// Free space where copies go. Asked for in the background: the answer can take longer than a frame.
+    @Published private(set) var picturesFree: Int64?
+
+    func refreshVolumes() {
+        Task.detached(priority: .userInitiated) {
+            let drives = VolumeInfo.external(), free = VolumeInfo.freeSpace(at: FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0])
+            await MainActor.run {
+                let changed = drives.map(\.id) != self.volumes.map(\.id)
+                self.volumes = drives; self.picturesFree = free
+                if changed { self.refreshCopied() }
+            }
+        }
+    }
 
     func rememberDestination(_ url: URL) {
         var list = recentDestinations.filter { $0 != url.path }
@@ -496,6 +620,7 @@ final class DeviceManager: ObservableObject {
         if mediaFilter != .all { mediaFilter = .all }
         if dateRange != nil { dateRange = nil }
         if minBytes != 0 { minBytes = 0 }
+        if onlyNew { onlyNew = false }
     }
 
     /// A whole group dropped on a destination: confirm with the usual copy sheet, destination already chosen.
@@ -564,6 +689,7 @@ final class DeviceManager: ObservableObject {
         if !isPro { opts.saveReport = false }   // copy reports are part of PortHop Pro
         opts.albumName = albumName ?? currentAlbum?.title ?? ""
         opts.deviceName = deviceName
+        if assets.count > 500 || assets.reduce(Int64(0), { $0 + max(0, $1.fileSize) }) > 2_000_000_000 { Notify.requestPermission() }   // long enough to look away: say when it ends
         let auto = autoHopRunning
         autoHopRunning = nil
         var lastEmit = Date.distantPast
@@ -575,6 +701,8 @@ final class DeviceManager: ObservableObject {
                 Task { @MainActor in if self.isExporting { self.progress = p } }
             }
             ran.options = opts
+            ran.assets = assets
+            ran.deviceID = device.udid
             let result = ran
             await MainActor.run {
                 self.isExporting = false
@@ -582,7 +710,8 @@ final class DeviceManager: ObservableObject {
                 self.job = nil
                 // A hop that ran by itself reports with a notification; its sheet only opens when something went wrong.
                 if let auto {
-                    if !result.failures.isEmpty || result.fatalError != nil || result.disconnected || result.stalled { self.summary = result }
+                    self.lastCopy = result
+                    if !result.failures.isEmpty || result.fatalError != nil || (result.stoppedShort && !result.cancelled) { self.summary = result }
                     if result.copied > 0 || !result.failures.isEmpty {
                         Notify.post(result.failures.isEmpty ? "Copied \(Fmt.count(result.copied)) new item\(result.copied == 1 ? "" : "s")" : "\(auto) needs a look",
                                     result.failures.isEmpty ? "\(auto) · \(destination.lastPathComponent)"
@@ -590,8 +719,14 @@ final class DeviceManager: ObservableObject {
                     }
                 } else {
                     self.summary = result
+                    if !result.cancelled {
+                        self.finished(result.isClean ? "Copied \(Fmt.count(result.copied)) item\(result.copied == 1 ? "" : "s")" : "The copy needs a look",
+                                      result.isClean ? "To \(destination.lastPathComponent). Everything arrived." : "\(Fmt.count(result.copied)) of \(Fmt.count(result.total)) items are copied. Open PortHop to see the rest.")
+                    }
                 }
                 self.exportDestination = nil
+                DockProgress.show(self.workFraction)
+                self.refreshCopied()
                 if result.copied > 0 {
                     let f = DateFormatter()
                     f.dateStyle = .medium
@@ -645,9 +780,16 @@ final class DeviceManager: ObservableObject {
     @Published var musicBusy = false
     @Published var musicMessage = ""
     var musicJob: ExportJob?
+    @Published var spyTask: Task<Void, Never>?
+    /// How much room each backup takes, by its path and date.
+    @Published var backupSizes: [String: Int64] = [:]
     /// Phone folders just copied to the Mac (Android), offered for removal from the phone once the copies are checked.
     @Published var androidCopied: [Cleanup.AndroidPair] = []
     @Published var cleanupBusy = false
+    /// Removing what one copy confirmed from the iPhone: how far it is, and how it ended.
+    @Published var removal: Removal?
+    /// What went wrong on each page, with a way to try again.
+    @Published var setbacks: [Setback.Area: Setback] = [:]
     @Published var phoneWiFiSync: Bool?
     var wifiTimer: Timer?
     /// When each iPhone was last tried over Wi-Fi, so a backup that can't finish isn't retried every ten minutes.
@@ -679,4 +821,6 @@ final class DeviceManager: ObservableObject {
     @Published var tuneMessageIsError = false
     /// The last problem PortHop reported, for "Copy Diagnostics".
     var lastError = ""
+    /// A restore that didn't finish, to be asked about again: it replaces what is on the device, so it never restarts by itself.
+    @Published var restoreAgain: BackupEntry?
 }

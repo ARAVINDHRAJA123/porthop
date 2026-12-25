@@ -1,0 +1,183 @@
+{
+  "format": 1,
+  "checked": "2026-12-24",
+  "about": "What PortHop's Wipe Check knows about each app: its App Store bundle ID and Play Store package (looked up in both stores on the date above; a second ID is an older version of the app), and what to do before the phone is erased. `how` is chosen by the two phones (ios>android and so on), then same or cross, then any. Shared texts are named by `use`. risk lose: gone for good if the phone is wiped first. redo: can be set up again, but easier while the old phone works.",
+  "groups": [
+    {
+      "id": "codes",
+      "title": "Sign-in codes",
+      "risk": "lose",
+      "why": "Codes made on this phone. Wipe it first and you can be locked out of every account they protect."
+    },
+    {
+      "id": "chats",
+      "title": "Chats",
+      "risk": "lose",
+      "why": "Chat history that lives on the phone, not on the company's servers."
+    },
+    {
+      "id": "wallets",
+      "title": "Crypto wallets",
+      "risk": "lose",
+      "why": "The keys to the money are on this phone."
+    },
+    {
+      "id": "passwords",
+      "title": "Password managers",
+      "risk": "lose",
+      "why": "Every other sign-in depends on getting back into these."
+    },
+    {
+      "id": "files",
+      "title": "Notes, recordings and health",
+      "risk": "lose",
+      "why": "Apps that often keep their data only on the phone."
+    },
+    {
+      "id": "money",
+      "title": "Banks and payments",
+      "risk": "redo",
+      "why": "Tied to this phone. You can set them up again, but it is easier while the old phone still works."
+    },
+    {
+      "id": "ids",
+      "title": "ID apps",
+      "risk": "redo",
+      "why": "You register again on the new phone."
+    },
+    {
+      "id": "watch",
+      "title": "Watches",
+      "risk": "redo",
+      "why": "A watch stays tied to the old phone until you unpair it."
+    }
+  ],
+  "texts": {
+    "upi": "If you use UPI Lite, turn it off in the app on this phone first: that sends its balance back to your bank, and the balance doesn't move to a new phone. After that, put your bank-linked SIM in the new phone, verify the number in the app there and make one small payment.",
+    "bank": "Sign in on the new phone while the old one still works: many banks ask the old phone to approve the new one.",
+    "phrase": "Find the secret recovery phrase in the app's security settings and write it on paper. Restore the wallet on the new phone with it and check the balance. If the phone is wiped without the phrase, the money is gone.",
+    "manager": "Sign in on the new phone with your master password and check that a password opens. Do this while you can still read the old one.",
+    "keepass": "The password file may be only on this phone. Copy the .kdbx file (and key file, if you use one) off it, open it on the new phone and check that it unlocks.",
+    "guess-codes": "This looks like an app that makes sign-in codes. Move its accounts to the new phone, or set each one up again, before you wipe.",
+    "guess-money": "This looks like a bank or payment app. Set it up on the new phone while the old one still works."
+  },
+  "links": {
+    "upi": "https://www.npci.org.in/product/upi/upi-lite"
+  },
+  "guess": [
+    {
+      "group": "codes",
+      "use": "guess-codes",
+      "words": [
+        "authenticator",
+        "authentication",
+        "2fa",
+        "totp"
+      ]
+    },
+    {
+      "group": "money",
+      "use": "guess-money",
+      "words": [
+        "bank",
+        "banking",
+        "upi",
+        "wallet"
+      ]
+    }
+  ],
+  "apps": [
+    {"id": "google-authenticator", "name": "Google Authenticator", "group": "codes", "ios": ["com.google.Authenticator"], "android": ["com.google.android.apps.authenticator2"], "how": {"any": "On the old phone, open the menu and choose Transfer accounts › Export, then scan the QR code with Google Authenticator on the new phone. If the app is signed in to a Google Account, signing in on the new phone brings the codes over. Check that one code works before you wipe."}, "link": "https://support.google.com/accounts/answer/1066447"},
+    {"id": "microsoft-authenticator", "name": "Microsoft Authenticator", "group": "codes", "ios": ["com.microsoft.azureauthenticator"], "android": ["com.azure.authenticator"], "how": {"same": "Turn on backup in the old app's Settings, then restore on the new phone. Work and school accounts come over as names only: sign in to each one again while the old phone can still approve it.", "cross": "Its backup can't move between iPhone and Android. Add each account again on the new phone while the old one can still approve the sign-in."}, "link": "https://support.microsoft.com/en-us/authenticator/back-up-your-accounts-in-microsoft-authenticator"},
+    {"id": "authy", "name": "Twilio Authy", "group": "codes", "ios": ["com.authy"], "android": ["com.authy.authy"], "how": {"any": "On the old phone turn on Backups and Allow multi-device, and make sure you know the backup password: nobody can reset it. Then install Authy on the new phone and approve it from the old one."}, "link": "https://help.twilio.com/articles/19752864972955"},
+    {"id": "2fas", "name": "2FAS", "group": "codes", "ios": ["com.twofas.org"], "android": ["com.twofasapp"], "how": {"any": "Export a backup file in the old app's backup settings and import it on the new phone. Its cloud sync goes to iCloud or Google Drive, so use the file when you change between iPhone and Android."}},
+    {"id": "aegis", "name": "Aegis", "group": "codes", "ios": [], "android": ["com.beemdevelopment.aegis"], "how": {"same": "Export the vault in Settings › Import & Export, copy the file to the new phone and import it there. You need the vault password.", "cross": "Aegis is Android only. Export the vault and import it into an authenticator on the iPhone that reads Aegis files, or set up each account again."}},
+    {"id": "ente-auth", "name": "Ente Auth", "group": "codes", "ios": ["io.ente.auth"], "android": ["io.ente.auth"], "how": {"any": "Sign in with the same Ente account on the new phone. If you use it without an account, export the codes in Settings and import them there."}},
+    {"id": "duo", "name": "Duo Mobile", "group": "codes", "ios": ["com.duosecurity.DuoMobile"], "android": ["com.duosecurity.duomobile"], "how": {"same": "Turn on Duo Restore and set a recovery password for other accounts, then restore on the new phone. Work accounts may need your IT team.", "cross": "Codes for other services don't move between iPhone and Android. Set each one up again on the new phone, and ask your IT team to move the work account."}, "link": "https://guide.duo.com/duo-restore/"},
+    {"id": "okta-verify", "name": "Okta Verify", "group": "codes", "ios": ["com.okta.mobile"], "android": ["com.okta.android.auth"], "how": {"any": "Add the new phone in your Okta account settings while the old phone can still approve it. After the wipe only your IT team can reset it."}},
+    {"id": "lastpass-authenticator", "name": "LastPass Authenticator", "group": "codes", "ios": ["com.lastpass.authenticator"], "android": ["com.lastpass.authenticator"], "how": {"any": "Turn on backup to your LastPass account on the old phone, or export the accounts, then restore them on the new phone."}},
+    {"id": "bitwarden-authenticator", "name": "Bitwarden Authenticator", "group": "codes", "ios": ["com.bitwarden.authenticator"], "android": ["com.bitwarden.authenticator"], "how": {"any": "Export the codes in Settings and import the file on the new phone."}, "link": "https://bitwarden.com/help/authenticator-import-export/"},
+    {"id": "proton-authenticator", "name": "Proton Authenticator", "group": "codes", "ios": ["me.proton.authenticator"], "android": ["proton.android.authenticator"], "how": {"any": "Sign in to Proton to sync the codes, or export them on the old phone and import the file on the new one."}},
+    {"id": "zoho-oneauth", "name": "Zoho OneAuth", "group": "codes", "ios": ["com.zoho.iamlogin"], "android": ["com.zoho.accounts.oneauth"], "how": {"any": "Make sure you know the recovery passphrase, then sign in on the new phone and restore the codes while the old phone still works."}},
+    {"id": "freeotp", "name": "FreeOTP", "group": "codes", "ios": ["org.fedorahosted.freeotp"], "android": ["org.fedorahosted.freeotp"], "how": {"any": "Its codes live only on this phone. Set up each account again on the new phone while you can still sign in with the old one."}},
+    {"id": "otp-auth", "name": "OTP Auth", "group": "codes", "ios": ["de.cooperrs.Authenticator"], "android": [], "how": {"any": "Export a backup file in the app's Settings and keep its password, then import it on the new phone."}},
+    {"id": "vip-access", "name": "VIP Access", "group": "codes", "ios": ["com.verisign.mvip.iphone"], "android": ["com.verisign.mvip.main"], "how": {"any": "The new phone gets a new credential ID. Register it with your bank or employer while the old one still works."}},
+    {"id": "rsa-authenticator", "name": "RSA Authenticator", "group": "codes", "ios": ["com.rsa.securid.iphone.SecurID"], "android": ["com.rsa.securidapp"], "how": {"any": "Ask whoever gave you the token, usually your IT team, to issue one for the new phone."}},
+    {"id": "fortitoken", "name": "FortiToken Mobile", "group": "codes", "ios": ["FortiToken-Mobile"], "android": ["com.fortinet.android.ftm"], "how": {"any": "Ask your IT team to move the token to the new phone before you wipe this one."}},
+    {"id": "steam", "name": "Steam Guard", "group": "codes", "ios": ["com.valvesoftware.Steam"], "android": ["com.valvesoftware.android.steam.community"], "how": {"any": "If you use Steam's phone codes: sign in on the new phone, open the Steam Guard tab and choose Move Authenticator. Steam limits trading for two days afterwards."}, "link": "https://help.steampowered.com/en/faqs/view/29A9-9EEE-09F0-75F9"},
+    {"id": "whatsapp", "name": "WhatsApp", "group": "chats", "ios": ["net.whatsapp.WhatsApp"], "android": ["com.whatsapp"], "how": {"ios>ios": "On the old iPhone, in WhatsApp's settings: Chats › Transfer Chats to iPhone. Do it before you set up WhatsApp on the new one, with both phones on Wi-Fi and the same number.", "android>android": "On the old phone, in WhatsApp's settings: Chats › Transfer chats. Do it before you set up WhatsApp on the new one, with both phones on Wi-Fi and the same number.", "ios>android": "On the iPhone, in WhatsApp's settings: Chats › Transfer chat history › Transfer to Android, then scan the code on the new phone. Do it before you use WhatsApp there: chats can't be added later. An iCloud backup won't open on Android.", "android>ios": "On the Android phone, in WhatsApp's settings: Chats › Transfer chats › Transfer to iPhone, then scan the code. Do it before you use WhatsApp there: chats can't be added later. A Google backup won't open on an iPhone."}, "link": "https://faq.whatsapp.com/209942271778103/", "links": {"ios>android": "https://faq.whatsapp.com/1295296267926284", "android>ios": "https://faq.whatsapp.com/686469079565350"}},
+    {"id": "whatsapp-business", "name": "WhatsApp Business", "group": "chats", "ios": ["net.whatsapp.WhatsAppSMB"], "android": ["com.whatsapp.w4b"], "how": {"same": "Its chats can't be sent straight from phone to phone. Make a chat backup on the old phone (Settings › Chats › Chat backup) and restore it when you set up the new one.", "cross": "WhatsApp can't move Business chats between iPhone and Android. Export the chats you need to keep before you wipe."}, "link": "https://faq.whatsapp.com/209942271778103/"},
+    {"id": "signal", "name": "Signal", "group": "chats", "ios": ["org.whispersystems.signal"], "android": ["org.thoughtcrime.securesms"], "how": {"same": "Set up Signal on the new phone and choose to transfer from the old one, with both phones next to each other. Or turn on Signal Secure Backups and keep the recovery key.", "cross": "Only a Signal Secure Backup moves between iPhone and Android. Turn it on in Settings › Backups, write down the recovery key, and restore with it on the new phone."}, "link": "https://support.signal.org/hc/en-us/articles/10074659364122-Backups-and-Device-Transfers-on-Signal"},
+    {"id": "telegram", "name": "Telegram", "group": "chats", "ios": ["ph.telegra.Telegraph"], "android": ["org.telegram.messenger"], "how": {"any": "Sign in on the new phone while the old one is still signed in: the code arrives inside Telegram. Normal chats come back by themselves. Secret chats stay on the old phone and can't be moved."}, "link": "https://telegram.org/faq"},
+    {"id": "viber", "name": "Viber", "group": "chats", "ios": ["com.viber"], "android": ["com.viber.voip"], "how": {"same": "Use Viber's chat transfer with both phones on Wi-Fi, or back up the chats and restore them with the same number.", "cross": "Viber can't move chat history between iPhone and Android. Save anything you need before you wipe."}, "link": "https://help.viber.com/hc/en-us/articles/9173905938845-Transfer-Your-Chat-History-From-One-Phone-to-Another"},
+    {"id": "line", "name": "LINE", "group": "chats", "ios": ["jp.naver.line"], "android": ["jp.naver.line.android"], "how": {"same": "Back up the chats on the old phone, then use LINE's transfer QR code on the new one.", "cross": "Between iPhone and Android only the last 14 days of chats move, unless you use Premium Backup. Save older ones first."}, "link": "https://guide.line.me/en/migration/"},
+    {"id": "wechat", "name": "WeChat", "group": "chats", "ios": ["com.tencent.xin"], "android": ["com.tencent.mm"], "how": {"any": "Signing in on the new phone doesn't bring your chats. On the old phone open Settings › General › Chat History Migration & Backup, choose Migration and scan the code with the new phone, with both on the same Wi-Fi."}, "link": "https://cs.help.wechat.com/hc/en-us/articles/11917883531791-How-to-Transfer-My-Chat-History-to-a-New-Device"},
+    {"id": "kakaotalk", "name": "KakaoTalk", "group": "chats", "ios": ["com.iwilab.KakaoTalk"], "android": ["com.kakao.talk"], "how": {"any": "Back up the chats in Settings › Chats on the old phone and restore them when you sign in on the new one."}},
+    {"id": "threema", "name": "Threema", "group": "chats", "ios": ["ch.threema.iapp"], "android": ["ch.threema.app"], "how": {"same": "Make a data backup on the old phone and restore it on the new one: it holds your ID, contacts and chats. Threema Safe alone doesn't include chats.", "cross": "Threema Safe moves your ID, contacts and groups, but not chats. Export the chats you need first, then restore Threema Safe on the new phone with its password."}, "link": "https://threema.com/en/faq/data-backup"},
+    {"id": "arattai", "name": "Arattai", "group": "chats", "ios": ["com.zoho.arattai"], "android": ["com.aratai.chat"], "how": {"any": "Sign in on the new phone and check that the chats you need are there before you wipe."}},
+    {"id": "metamask", "name": "MetaMask", "group": "wallets", "ios": ["io.metamask.MetaMask"], "android": ["io.metamask"], "use": "phrase"},
+    {"id": "trust-wallet", "name": "Trust Wallet", "group": "wallets", "ios": ["com.sixdays.trust"], "android": ["com.wallet.crypto.trustapp"], "use": "phrase"},
+    {"id": "coinbase-wallet", "name": "Coinbase Wallet", "group": "wallets", "ios": ["org.toshi.distribution"], "android": ["org.toshi"], "use": "phrase"},
+    {"id": "phantom", "name": "Phantom", "group": "wallets", "ios": ["app.phantom"], "android": ["app.phantom"], "use": "phrase"},
+    {"id": "exodus", "name": "Exodus", "group": "wallets", "ios": ["exodus-movement.exodus"], "android": ["exodusmovement.exodus"], "use": "phrase"},
+    {"id": "ledger", "name": "Ledger Wallet", "group": "wallets", "ios": ["com.ledger.live"], "android": ["com.ledger.live"], "how": {"any": "The keys are on the Ledger device, not on the phone. Install the app on the new phone and connect the Ledger once to check."}, "risk": "redo"},
+    {"id": "1password", "name": "1Password", "group": "passwords", "ios": ["com.1password.1password", "com.agilebits.onepassword-ios"], "android": ["com.onepassword.android", "com.agilebits.onepassword"], "how": {"any": "You need your account password and your Secret Key to sign in on the new phone. The Secret Key is in the old app's account settings: save the Emergency Kit first."}},
+    {"id": "bitwarden", "name": "Bitwarden", "group": "passwords", "ios": ["com.8bit.bitwarden"], "android": ["com.x8bit.bitwarden"], "use": "manager"},
+    {"id": "lastpass", "name": "LastPass", "group": "passwords", "ios": ["com.lastpass.ilastpass"], "android": ["com.lastpass.lpandroid"], "use": "manager"},
+    {"id": "dashlane", "name": "Dashlane", "group": "passwords", "ios": ["com.dashlane.dashlanephonefinal"], "android": ["com.dashlane"], "use": "manager"},
+    {"id": "proton-pass", "name": "Proton Pass", "group": "passwords", "ios": ["me.proton.pass.ios"], "android": ["proton.android.pass"], "use": "manager"},
+    {"id": "enpass", "name": "Enpass", "group": "passwords", "ios": ["in.sinew.Walletx"], "android": ["io.enpass.app"], "how": {"any": "Enpass keeps the vault on the phone unless you set up sync. Turn on sync or make a backup file, then restore it on the new phone with your master password."}},
+    {"id": "keepassium", "name": "KeePassium", "group": "passwords", "ios": ["com.keepassium.ios"], "android": [], "use": "keepass"},
+    {"id": "strongbox", "name": "Strongbox", "group": "passwords", "ios": ["com.markmcguill.strongbox"], "android": [], "use": "keepass"},
+    {"id": "keepassdx", "name": "KeePassDX", "group": "passwords", "ios": [], "android": ["com.kunzisoft.keepass.free"], "use": "keepass"},
+    {"id": "keepass2android", "name": "Keepass2Android", "group": "passwords", "ios": [], "android": ["keepass2android.keepass2android"], "use": "keepass"},
+    {"id": "samsung-notes", "name": "Samsung Notes", "group": "files", "ios": [], "android": ["com.samsung.android.app.notes"], "how": {"same": "Notes stay on this phone unless you sync them with your Samsung account. Turn on sync or use Smart Switch, or export the notes you need as PDFs.", "cross": "Samsung Notes doesn't run on iPhone. Export the notes you need as PDFs and copy them off."}},
+    {"id": "samsung-recorder", "name": "Samsung Voice Recorder", "group": "files", "ios": [], "android": ["com.sec.android.app.voicenote"], "how": {"any": "Recordings are files on this phone. Copy them out from Files (look in Recordings or Voice Recorder)."}},
+    {"id": "google-recorder", "name": "Recorder", "group": "files", "ios": [], "android": ["com.google.android.apps.recorder"], "how": {"any": "Recordings stay on this phone unless Backup & sync is on in the app. Turn it on, or share the ones you need."}},
+    {"id": "samsung-health", "name": "Samsung Health", "group": "files", "ios": ["com.samsung.health"], "android": ["com.sec.android.app.shealth"], "how": {"any": "Sync with your Samsung account in the app's settings, then sign in on the new phone and check that your history is there."}},
+    {"id": "obsidian", "name": "Obsidian", "group": "files", "ios": ["md.obsidian"], "android": ["md.obsidian"], "how": {"any": "Unless you use a sync service, the vault is a folder on this phone. Copy it off and open it on the new one."}},
+    {"id": "google-pay", "name": "Google Pay", "group": "money", "ios": ["com.google.paisa"], "android": ["com.google.android.apps.nbu.paisa.user"], "use": "upi"},
+    {"id": "phonepe", "name": "PhonePe", "group": "money", "ios": ["com.phonepe.PhonePeApp"], "android": ["com.phonepe.app"], "use": "upi"},
+    {"id": "paytm", "name": "Paytm", "group": "money", "ios": ["com.one97.paytm"], "android": ["net.one97.paytm"], "use": "upi"},
+    {"id": "bhim", "name": "BHIM", "group": "money", "ios": ["in.org.npci.ios.upiapp"], "android": ["in.org.npci.upiapp"], "use": "upi"},
+    {"id": "cred", "name": "CRED", "group": "money", "ios": ["com.dreamplug.cred"], "android": ["com.dreamplug.androidapp"], "use": "upi"},
+    {"id": "navi", "name": "Navi", "group": "money", "ios": ["com.gonavi.app"], "android": ["com.naviapp"], "use": "upi"},
+    {"id": "super-money", "name": "super.money", "group": "money", "ios": ["money.super.payments"], "android": ["money.super.payments"], "use": "upi"},
+    {"id": "mobikwik", "name": "MobiKwik", "group": "money", "ios": ["com.mobikwik"], "android": ["com.mobikwik_new"], "use": "upi"},
+    {"id": "yono-sbi", "name": "YONO SBI", "group": "money", "ios": ["com.sbi.lotusintouch"], "android": ["com.sbi.lotusintouch"], "use": "upi"},
+    {"id": "hdfc-bank", "name": "HDFC Bank", "group": "money", "ios": ["com.hdfcbank.ios.now"], "android": ["com.hdfcbank.android.now", "com.snapwork.hdfc"], "use": "upi"},
+    {"id": "payzapp", "name": "PayZapp", "group": "money", "ios": ["com.hdfcbank.payzapp"], "android": [], "use": "upi"},
+    {"id": "icici-imobile", "name": "ICICI iMobile", "group": "money", "ios": ["com.icicibank.imobile"], "android": ["com.csam.icici.bank.imobile"], "use": "upi"},
+    {"id": "axis-bank", "name": "Axis Bank", "group": "money", "ios": ["com.axisbank.axismobile"], "android": ["com.axis.mobile"], "use": "upi"},
+    {"id": "kotak-bank", "name": "Kotak Bank", "group": "money", "ios": ["com.kotak.bank.mobile", "com.kotak.kmb"], "android": ["com.msf.kbank.mobile"], "use": "upi"},
+    {"id": "kotak-811", "name": "Kotak811", "group": "money", "ios": ["com.kotak811mobilebankingapp.instantsavingsupiscanandpayrecharge"], "android": ["com.kotak811mobilebankingapp.instantsavingsupiscanandpayrecharge"], "use": "upi"},
+    {"id": "canara-bank", "name": "Canara ai1", "group": "money", "ios": ["com.canarabank.mobility"], "android": ["com.canarabank.mobility"], "use": "upi"},
+    {"id": "indian-bank", "name": "IndSMART (Indian Bank)", "group": "money", "ios": ["com.iexceed.ib.digitalbankingprod"], "android": ["com.iexceed.ib.digitalbankingprod", "com.IndianBank.IndOASIS"], "use": "upi"},
+    {"id": "iob", "name": "IOB Connect", "group": "money", "ios": ["com.iob.iobconnectios"], "android": ["com.iob.iobconnect"], "use": "upi"},
+    {"id": "bob-world", "name": "bob World", "group": "money", "ios": ["com.bankofbaroda.bobworldmb"], "android": ["com.bankofbaroda.bobworlddmb", "com.bankofbaroda.mconnect"], "use": "upi"},
+    {"id": "pnb-one", "name": "PNB ONE", "group": "money", "ios": ["com.pnbios1128"], "android": ["com.Version1"], "use": "upi"},
+    {"id": "union-bank", "name": "Union ease", "group": "money", "ios": ["com.infrasoft.uboi"], "android": ["com.infrasoft.uboi"], "use": "upi"},
+    {"id": "idfc-first", "name": "IDFC FIRST Bank", "group": "money", "ios": ["com.idfcfirstbank.optimus"], "android": ["com.idfcfirstbank.optimus"], "use": "upi"},
+    {"id": "indusind", "name": "IndusInd Bank", "group": "money", "ios": ["com.indusind.indie"], "android": ["com.indusind.indie"], "use": "upi"},
+    {"id": "federal-bank", "name": "FedMobile", "group": "money", "ios": ["in.co.federalbank.fedmobile"], "android": ["com.fedmobile"], "use": "upi"},
+    {"id": "yes-bank", "name": "IRIS by YES BANK", "group": "money", "ios": ["in.irisbyyes.app"], "android": ["in.irisbyyes.app"], "use": "upi"},
+    {"id": "au-bank", "name": "AU 0101", "group": "money", "ios": ["com.ausmallfinancebank.amb"], "android": ["com.ausmallfinancebank.amb"], "use": "upi"},
+    {"id": "kvb", "name": "KVB DLite", "group": "money", "ios": ["com.kvb.mobilebanking"], "android": ["com.kvb.mobilebanking"], "use": "upi"},
+    {"id": "cub", "name": "City Union Bank", "group": "money", "ios": ["com.cub.retailbanking", "com.cub.mbank"], "android": ["com.cub.retailbanking", "com.cub.plus.gui"], "use": "upi"},
+    {"id": "jupiter", "name": "Jupiter", "group": "money", "ios": ["money.jupiter"], "android": ["money.jupiter"], "use": "upi"},
+    {"id": "paypal", "name": "PayPal", "group": "money", "ios": ["com.yourcompany.PPClient"], "android": ["com.paypal.android.p2pmobile"], "use": "bank"},
+    {"id": "revolut", "name": "Revolut", "group": "money", "ios": ["com.revolut.revolut"], "android": ["com.revolut.revolut"], "use": "bank"},
+    {"id": "wise", "name": "Wise", "group": "money", "ios": ["com.transferwise.Transferwise"], "android": ["com.transferwise.android"], "use": "bank"},
+    {"id": "chase", "name": "Chase", "group": "money", "ios": ["com.chase"], "android": ["com.chase.sig.android"], "use": "bank"},
+    {"id": "bank-of-america", "name": "Bank of America", "group": "money", "ios": ["com.bankofamerica.BofA"], "android": ["com.infonow.bofa"], "use": "bank"},
+    {"id": "wells-fargo", "name": "Wells Fargo", "group": "money", "ios": ["com.wf.mobilebanking"], "android": ["com.wf.wellsfargomobile"], "use": "bank"},
+    {"id": "cash-app", "name": "Cash App", "group": "money", "ios": ["com.squareup.cash"], "android": ["com.squareup.cash"], "use": "bank"},
+    {"id": "venmo", "name": "Venmo", "group": "money", "ios": ["net.kortina.labs.Venmo"], "android": ["com.venmo"], "use": "bank"},
+    {"id": "monzo", "name": "Monzo", "group": "money", "ios": ["io.b2a.BankProd"], "android": ["co.uk.getmondo"], "use": "bank"},
+    {"id": "aadhaar", "name": "Aadhaar", "group": "ids", "ios": ["in.gov.uidai.pehchaan", "com.Uidai.mAadhaar"], "android": ["in.gov.uidai.pehchaan", "in.gov.uidai.mAadhaarPlus"], "how": {"any": "Register again on the new phone with your Aadhaar-linked SIM in it: the app checks the SIM and your face. The profile on the old phone doesn't carry over."}, "link": "https://uidai.gov.in/en/aadhaar-app-faq"},
+    {"id": "digilocker", "name": "DigiLocker", "group": "ids", "ios": ["com.negd.digilocker"], "android": ["com.digilocker.android"], "how": {"any": "Your documents are kept online. Make sure you know the 6-digit security PIN and still have the linked number, then sign in on the new phone."}},
+    {"id": "galaxy-wearable", "name": "Galaxy Wearable", "group": "watch", "ios": [], "android": ["com.samsung.android.app.watchmanager"], "how": {"any": "Back up the watch in the app (Watch settings › Accounts and backup). Newer watches can then move without a reset: on the watch, Settings › General › Transfer watch to new phone. Older ones are reset when you pair them again."}},
+    {"id": "wear-os", "name": "Wear OS", "group": "watch", "ios": [], "android": ["com.google.android.wearable.app"], "how": {"any": "Look for a transfer option in the watch's settings. If there isn't one, back up the watch and unpair it: it has to be reset to pair with another phone."}},
+    {"id": "pixel-watch", "name": "Pixel Watch", "group": "watch", "ios": [], "android": ["com.google.android.apps.wear.companion"], "how": {"any": "On the watch: Settings › System › Transfer watch, then pair it from the Pixel Watch app on the new phone. It keeps its data."}, "link": "https://support.google.com/googlepixelwatch/answer/13579590"}
+  ]
+}

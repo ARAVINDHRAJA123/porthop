@@ -11,12 +11,15 @@ extension DeviceManager {
     func connectAndroidWireless(pair: String, code: String, address: String, done: @escaping (Bool) -> Void) {
         guard let tools, !wirelessBusy else { return }
         wirelessBusy = true
+        clearSetback(.wireless)
         wirelessMessage = code.isEmpty ? "Connecting…" : "Pairing…"
         Task.detached {
             let problem = Android.wireless(pair: pair, code: code, connect: address, tools: tools)
             await MainActor.run {
                 self.wirelessBusy = false
-                self.wirelessMessage = problem ?? "Connected."
+                let typing = problem?.hasPrefix("Enter ") == true
+                self.wirelessMessage = problem == nil ? "Connected." : (typing ? problem ?? "" : "")
+                if let problem, !typing { self.setbacks[.wireless] = Setback(trouble: Trouble(.wireless, why: problem, phone: "phone"), label: "", device: nil, retry: nil) }
                 if problem == nil { self.connect(silent: true) }
                 done(problem == nil)
             }
@@ -28,12 +31,14 @@ extension DeviceManager {
     func setUpAndroid() {
         guard !androidSettingUp else { return }
         androidSettingUp = true
+        clearSetback(.androidSetup)
         androidSetupMessage = "Downloading from Google…"
         Task {
             let problem = await Android.setUp()
             androidSettingUp = false
-            androidSetupMessage = problem ?? "Android support is ready. Turn on USB debugging on the phone and plug it in."
-            if problem == nil { tools = Tools.locate(); connect(silent: true) }
+            if let problem { androidSetupMessage = ""; stuck(.androidSetup, problem, cause: .internet, needsDevice: false) { self.setUpAndroid() }; return }
+            androidSetupMessage = "Android support is ready. Turn on USB debugging on the phone and plug it in."
+            tools = Tools.locate(); connect(silent: true)
         }
     }
 
@@ -43,7 +48,8 @@ extension DeviceManager {
 
     /// Keeps the Mac from sleeping while a copy, backup or restore runs.
     func updateAwake() {
-        let busy = isExporting || afcBusy || backupRunning || vaultBusy
+        let busy = isExporting || afcBusy || backupRunning || vaultBusy || cleanupBusy || musicJob != nil
+        if !isExporting && !backupRunning { DockProgress.show(nil) }
         if busy, awakeToken == nil {
             awakeToken = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Copying between this Mac and a device")
         } else if !busy, let token = awakeToken {
@@ -55,6 +61,7 @@ extension DeviceManager {
 
     func power(_ action: String) {
         guard let device, let tools, !isExporting, !afcBusy, !backupRunning else { return }
+        clearSetback(.power)
         powerMessage = action == "restart" ? "Asking the \(deviceKind) to restart…" : "Putting the \(deviceKind) to sleep…"
         let kind = deviceKind
         Task.detached {
@@ -62,7 +69,8 @@ extension DeviceManager {
             await MainActor.run {
                 if ok && action == "restart" { self.restartingSince = Date() }
                 self.powerMessage = ok ? (action == "restart" ? "The \(kind) is restarting. It will reappear here when it is back." : "The \(kind) is asleep.")
-                                       : "The \(kind) did not accept the request. Unlock it and try again."
+                                       : ""
+                if !ok { self.stuck(.power, "The \(kind) did not \(action == "restart" ? "restart" : "go to sleep").", cause: device.isAndroid ? .adb : .locked) { self.power(action) } }
             }
         }
     }
@@ -73,7 +81,15 @@ extension DeviceManager {
         let folder = backupFolder
         Task.detached(priority: .utility) {
             let list = Backup.existing(in: folder)
-            await MainActor.run { if self.backupFolder == folder { self.backups = list } }
+            let known = await MainActor.run { () -> [String: Int64] in
+                if self.backupFolder == folder { self.backups = list }
+                return self.backupSizes
+            }
+            // Earlier versions share their files with the newest one, so their size would say little.
+            for b in list where !b.isSnapshot && known[b.sizeKey] == nil {
+                let size = Backup.size(of: b.path)
+                await MainActor.run { self.backupSizes[b.sizeKey] = size }
+            }
         }
     }
 
@@ -89,9 +105,11 @@ extension DeviceManager {
         backupPercent = nil
         backupSavedBytes = 0
         backupSpeed = 0
+        Notify.requestPermission()
         backupPhase = "Getting ready… if the \(deviceKind) asks for its passcode, type it on the \(deviceKind)."
         backupStarted = Date()
         backupMessage = ""
+        clearSetback(.backup)
         let folder = backupFolder
         var last = Date.distantPast
         sampleBackupSpeed(folder: folder)
@@ -116,8 +134,14 @@ extension DeviceManager {
                 self.backupJob = nil
                 self.backupFailed = problem != nil
                 self.backupMessage = problem ?? "Backup complete."
+                if let problem, !job.isCancelled {
+                    self.backupMessage = ""
+                    let partWay = [.unplugged, .locked].contains(Trouble.cause(of: problem, android: false))
+                    self.stuck(.backup, problem, label: partWay ? "Carry On Backing Up" : "Try Again") { self.startBackup() }
+                }
                 if problem == nil { NSSound(named: "Glass")?.play() }
                 let who = target.map { self.deviceNames[$0.udid] ?? "Your iPhone" } ?? self.deviceName
+                if !automatic && !job.isCancelled { self.finished(problem == nil ? "Backup complete" : "The backup didn't finish", problem ?? "\(who) is backed up.") }
                 if automatic { Notify.post(problem == nil ? (target == nil ? "Backup complete" : "Backed up over Wi-Fi") : "The automatic backup didn't finish", problem ?? "\(who) is backed up.") }
                 self.refreshBackups()
                 if problem == nil { self.checkBackup(folder.appendingPathComponent(device.udid)) }
@@ -204,6 +228,7 @@ extension DeviceManager {
         backupPhase = "Starting the restore… enter the passcode on the \(deviceKind) if it asks."
         backupStarted = Date()
         backupMessage = ""
+        clearSetback(.backup)
         let kind = deviceKind
         var last = Date.distantPast
         Task.detached {
@@ -224,8 +249,10 @@ extension DeviceManager {
                 self.backupJob = nil
                 self.backupFailed = problem != nil
                 if problem == nil { self.restartingSince = Date() }
-                self.backupMessage = problem ?? "Restore complete. The \(kind) is restarting and will reappear here when it is back."
+                if let problem { self.stuck(.backup, problem, label: "Restore Again…") { self.restoreAgain = entry } }
+                self.backupMessage = problem != nil ? "" : "Restore complete. The \(kind) is restarting and will reappear here when it is back."
                 if problem == nil { NSSound(named: "Glass")?.play() }
+                if !job.isCancelled { self.finished(problem == nil ? "Restore complete" : "The restore didn't finish", problem ?? "The \(kind) is restarting.") }
             }
         }
     }

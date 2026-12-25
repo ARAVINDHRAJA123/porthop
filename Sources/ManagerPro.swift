@@ -108,16 +108,19 @@ extension DeviceManager {
     func startVaultBackup(automatic: Bool = false) {
         guard isPro else { vaultMessage = "The Vault is part of PortHop Pro."; vaultMessageIsError = true; return }
         guard let device, let tools, let root = vaultRoot, vaultReachable, !vaultBusy, !isExporting else {
-            if !vaultReachable { vaultMessage = "Connect the drive that holds the vault, or choose where it goes."; vaultMessageIsError = true }
+            if !vaultReachable { vaultMessage = ""; stuck(.vault, "The drive that holds the vault isn't connected.", cause: .drive, needsDevice: false) { self.startVaultBackup() } }
             return
         }
         // Without its photo library an iPhone would look empty, and every item in the vault would be marked deleted.
         guard device.isAndroid || !smartAlbums.isEmpty else {
-            vaultMessage = "\(deviceName)'s photo library couldn't be read, so the vault can't back it up. Unlock it and choose Refresh."; vaultMessageIsError = true; return
+            vaultMessage = ""
+            stuck(.vault, "\(deviceName)'s photo library couldn't be read, so the vault can't back it up.", cause: .locked, label: "Read the Photos Again", needsDevice: false) { self.connect(silent: false) }
+            return
         }
         let job = ExportJob()
         vaultJob = job
         vaultBusy = true
+        clearSetback(.vault)
         vaultMessageIsError = false
         vaultMessage = "Reading what's on \(deviceName)…"
         vaultProgress = Vault.Progress()
@@ -138,13 +141,15 @@ extension DeviceManager {
             await MainActor.run {
                 self.vaultBusy = false
                 self.vaultJob = nil
-                if let fatal = s.fatal { self.vaultMessage = fatal; self.vaultMessageIsError = true; self.lastError = fatal }
+                if let fatal = s.fatal { self.vaultMessage = ""; self.stuck(.vault, fatal) { self.startVaultBackup() } }
                 else if s.cancelled { self.vaultMessage = "Stopped. What was copied is kept; the next backup carries on." }
                 else {
                     self.vaultMessage = "\(name): \(s.line)" + (s.cloudOnly > 0 ? " · \(s.cloudOnly) only in iCloud" : "")
                         + (s.deletedOnPhone > 0 ? " · \(s.deletedOnPhone) deleted on the phone, kept here" : "")
                     self.vaultMessageIsError = !s.errors.isEmpty
-                    if !s.errors.isEmpty { self.lastError = s.errors[0] }
+                    if !s.errors.isEmpty {
+                        self.stuck(.vault, "\(Fmt.count(s.errors.count)) item\(s.errors.count == 1 ? "" : "s") didn't get into the vault. \(s.errors[0])", label: "Back Those Up Again") { self.startVaultBackup() }
+                    }
                     Notify.post("Vault: \(name)", s.line)
                 }
                 self.vaultSnapshot = nil
@@ -159,6 +164,7 @@ extension DeviceManager {
     func verifyVault() {
         guard let root = vaultRoot, vaultReachable, !vaultBusy else { return }
         vaultBusy = true
+        clearSetback(.vault)
         vaultMessageIsError = false
         vaultMessage = "Checking the vault…"
         Task.detached(priority: .userInitiated) {
@@ -168,8 +174,8 @@ extension DeviceManager {
                 let bad = v.damaged.count + v.missing.count
                 self.vaultMessage = bad == 0 ? "Checked \(Fmt.count(v.checked)) files: all intact."
                     : "\(bad) of \(Fmt.count(v.checked)) files checked are damaged or missing: \((v.damaged + v.missing).prefix(3).joined(separator: ", "))"
-                self.vaultMessageIsError = bad > 0
-                if bad > 0 { self.lastError = "Vault check: \(bad) damaged or missing" }
+                self.vaultMessageIsError = false
+                if bad > 0 { self.stuck(.vault, self.vaultMessage, cause: .vaultDamage, label: "Check Again", needsDevice: false) { self.verifyVault() }; self.vaultMessage = "" }
             }
         }
     }
@@ -179,6 +185,7 @@ extension DeviceManager {
         let job = ExportJob()
         vaultJob = job
         vaultBusy = true
+        clearSetback(.vault)
         vaultMessageIsError = false
         vaultMessage = "Copying out of the vault…"
         Task.detached(priority: .userInitiated) {
@@ -190,6 +197,9 @@ extension DeviceManager {
                 self.vaultJob = nil
                 self.vaultMessage = "Copied \(r.copied) (\(Fmt.bytes(r.bytes))), \(r.skipped) already there" + (r.failed > 0 ? ", \(r.failed) couldn't be copied" : "") + "."
                 self.vaultMessageIsError = r.failed > 0
+                if r.failed > 0 {
+                    self.stuck(.vault, "\(Fmt.count(r.failed)) couldn't be copied out of the vault.", cause: .saving, needsDevice: false) { self.exportVault(entries, to: dest, removeLocation: removeLocation) }
+                }
                 if r.copied > 0 { NSWorkspace.shared.open(dest) }
             }
         }
@@ -197,9 +207,10 @@ extension DeviceManager {
 
     // MARK: Tune-up
 
-    func loadTuneUp() {
+    func loadTuneUp(keep: String = "") {
         guard let device, let tools, device.isAndroid, !tuneBusy else { return }
         tuneBusy = true
+        clearSetback(.tune, loading: true)
         tuneMessage = "Reading the phone…"
         tuneMessageIsError = false
         Task.detached(priority: .userInitiated) {
@@ -214,8 +225,8 @@ extension DeviceManager {
                 self.tuneCandidates = profile.flatMap { p in st.map { TuneUp.candidates(p, state: $0) } } ?? []
                 self.tuneOutstanding = outstanding
                 if self.tuneJournal == nil { self.tuneJournal = journal; self.tuneBefore = journal?.before; self.tuneAfter = journal?.after }
-                self.tuneMessage = st == nil ? "The phone didn't answer. Unlock it and keep it plugged in." : ""
-                self.tuneMessageIsError = st == nil
+                if keep.isEmpty { self.tuneMessage = "" } else { self.tuneMessage = keep }
+                if st == nil { self.stuck(.tune, "The phone didn't answer.", cause: .adb, loading: true) { self.loadTuneUp() } }
             }
         }
     }
@@ -223,13 +234,14 @@ extension DeviceManager {
     func measureTuneUp(after: Bool) {
         guard let device, let tools, let st = tuneState, !tuneBusy else { return }
         tuneBusy = true
+        clearSetback(.tune)
         tuneMessageIsError = false
         tuneMessage = "Measuring: PortHop scrolls the home screen and Settings for about a minute. Don't touch the phone."
         Task.detached(priority: .userInitiated) {
             let (m, problem) = TuneUp.measure(device, tools: tools, state: st)
             await MainActor.run {
                 self.tuneBusy = false
-                if let problem { self.tuneMessage = problem; self.tuneMessageIsError = true; self.lastError = "Tune-up: input blocked"; return }
+                if let problem { self.tuneMessage = ""; self.stuck(.tune, problem, cause: .tapping) { self.measureTuneUp(after: after) }; return }
                 if after {
                     self.tuneAfter = m
                     if let j = self.tuneJournal, let m { self.tuneJournal = TuneUp.saveAfter(m, to: j, in: TuneUp.journalsFolder) }
@@ -242,6 +254,7 @@ extension DeviceManager {
     func applyTuneUp(_ choices: [TuneUp.Choice]) {
         guard isPro, let device, let tools, let st = tuneState, let profile = tuneProfile, !tuneBusy, !choices.isEmpty else { return }
         tuneBusy = true
+        clearSetback(.tune)
         tuneMessageIsError = false
         let before = tuneBefore
         Task.detached(priority: .userInitiated) {
@@ -250,12 +263,12 @@ extension DeviceManager {
             }
             await MainActor.run {
                 self.tuneBusy = false
-                if let problem { self.tuneMessage = problem; self.tuneMessageIsError = true; self.lastError = problem; return }
+                if let problem { self.tuneMessage = ""; self.stuck(.tune, problem) { self.applyTuneUp(choices) }; return }
                 self.tuneJournal = j
                 let done = j?.entries.filter { $0.state == "applied" }.count ?? 0, failed = j?.entries.filter { $0.state == "failed" }.count ?? 0
                 self.tuneMessage = "Made \(done) change\(done == 1 ? "" : "s")" + (failed > 0 ? "; \(failed) the phone refused" : "") + ". Measure again to see the difference."
                 self.tuneMessageIsError = failed > 0
-                self.loadTuneUp()
+                self.loadTuneUp(keep: self.tuneMessage)
             }
         }
     }
@@ -263,6 +276,7 @@ extension DeviceManager {
     func undoTuneUp() {
         guard let device, let tools, !tuneBusy else { return }
         tuneBusy = true
+        clearSetback(.tune)
         tuneMessageIsError = false
         Task.detached(priority: .userInitiated) {
             let r = TuneUp.undoAll(serial: device.udid, device: device, tools: tools, in: TuneUp.journalsFolder) { text in
@@ -270,11 +284,11 @@ extension DeviceManager {
             }
             await MainActor.run {
                 self.tuneBusy = false
-                self.tuneMessage = r.failed.isEmpty ? "Undid \(r.reverted) change\(r.reverted == 1 ? "" : "s"): the phone is as it was."
-                    : "Undid \(r.reverted); these didn't switch back: \(r.failed.joined(separator: ", ")). Try Undo All again with the phone unlocked."
-                self.tuneMessageIsError = !r.failed.isEmpty
+                let undone = r.failed.isEmpty ? "Undid \(r.reverted) change\(r.reverted == 1 ? "" : "s"): the phone is as it was."
+                    : "Undid \(r.reverted); these didn't switch back: \(r.failed.joined(separator: ", "))."
                 self.tuneJournal = nil; self.tuneAfter = nil
-                self.loadTuneUp()
+                self.loadTuneUp(keep: r.failed.isEmpty ? undone : "")
+                if !r.failed.isEmpty { self.stuck(.tune, undone, cause: .adb, label: "Undo the Rest") { self.undoTuneUp() } }
             }
         }
     }

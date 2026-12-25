@@ -25,10 +25,12 @@ function shoresView() {
     s.apps.length ? [h('div', { class: 'label' }, 'Send files to apps'), h('div', { class: 'chips' }, s.apps.map((a) => h('button', { class: 'chip', onclick: () => go('app:' + a.id) }, a.name)))] : null,
     h('div', { class: 'hint' }, isAndroid() ? 'Drop files here to send them to the Download folder.'
       : `Click a group to look inside. Drag it across to copy it.${s.apps.length ? ' Drop files here to send them to an app.' : ''}`));
-  left.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files') && (isAndroid() || s.apps.length)) { e.preventDefault(); left.classList.add('drop'); } });
+  left.addEventListener('dragover', (e) => { if ((e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('text/porthop-folder')) && (isAndroid() || s.apps.length)) { e.preventDefault(); left.classList.add('drop'); } });
   left.addEventListener('dragleave', (e) => { if (!left.contains(e.relatedTarget)) left.classList.remove('drop'); });
   left.addEventListener('drop', (e) => {
     left.classList.remove('drop');
+    const folder = e.dataTransfer.getData('text/porthop-folder');
+    if (folder) { e.preventDefault(); sendFolder(folder, left.querySelector('.label')); return; }
     if (!e.dataTransfer.files.length) return;
     e.preventDefault();
     const paths = [...e.dataTransfer.files].map((f) => api.pathOf(f)).filter(Boolean);
@@ -39,14 +41,27 @@ function shoresView() {
   });
 
   const destList = h('div', { class: 'dests' }, h('div', { class: 'dim', style: 'padding:8px 2px' }, 'Looking for drives…'));
+  const driveSlot = h('div', { class: 'drive-slot' });
+  const destLabel = h('div', { class: 'label' }, 'Hop them to');
   const right = h('div', { class: 'shore' },
-    h('div', { class: 'label' }, 'Hop them to'),
+    driveSlot,
+    destLabel,
     destList,
     h('button', { class: 'choose', onclick: async () => { const p = await api.call('pick:folder', 'Choose a folder or drive'); if (p) { destCache = await api.call('dest:remember', p); fill(); } } },
       icon('plus'), 'Choose another folder…'),
     isAndroid() ? null : hopsBlock(),
     isAndroid() ? null : [h('div', { class: 'label', style: 'margin-top:8px' }, 'Keep a full copy'), backupsCard()]);
-  const fill = () => { destList.replaceChildren(...(s.peer && !isAndroid() ? [androidTargetCard(all)] : []), ...destCache.map((d) => destCard(d, all))); updateLive(); };
+  const fill = () => {
+    // Relay: with a drive plugged in too, it gets its own side, and copies to it go through this computer.
+    const drive = s.device ? destCache.find((d) => d.kind === 'drive') : null;
+    relayDrive = drive || null;
+    driveSlot.replaceChildren(...(drive ? [h('div', { class: 'label' }, `Through ${hostWord()} to`), driveShore(drive, all, refill)] : []));
+    destLabel.textContent = drive ? `Or keep them on ${hostWord()}` : 'Hop them to';
+    destList.replaceChildren(...(s.peer && !isAndroid() ? [androidTargetCard(all)] : []), ...destCache.filter((d) => d !== drive).map((d) => destCard(d, all)));
+    updateLive();
+  };
+  const refill = async () => { destCache = await api.call('destinations'); fill(); };
+  pageActs.shores = { fill: () => { if (right.isConnected && !live.export) fill(); } };
   api.call('destinations').then((d) => { destCache = d; fill(); });
 
   return viewBox(h('div', { class: 'shores' }, left, channelView(), right));
@@ -61,29 +76,16 @@ function deviceHero() {
     d.battery != null ? h('div', { class: 'hero-ring' }, ring(d.battery / 100, d.battery + '%', '', d.battery < 20 ? 'var(--red)' : 'var(--green)')) : null);
 }
 
-const PILE_SHAPES = { smart_hidden: 'cookie9', smart_all: 'clover4', smart_videos: 'sunny', smart_screenshots: 'squircle', smart_favorites: 'flower',
-  smart_live: 'burst', smart_selfies: 'cookie4', smart_trashed: 'cookie6' };
-const shapeFor = (id) => 'shape-' + (PILE_SHAPES[id] || ['cookie6', 'clover4', 'sunny', 'flower', 'cookie9', 'burst'][[...id].reduce((n, c) => n + c.charCodeAt(0), 0) % 6]);
-
 function pileCard(p) {
   const el = h('div', { class: 'pile' + (p.compact ? ' compact' : ''), draggable: true, title: p.path || 'Click to look inside. Drag onto a place on the right to copy everything in it.',
     onclick: () => (p.path ? (pendingFolder = p.path, go('nav_files')) : go(p.id)) },
-    h('div', { class: 'pile-top' }, h('span', { class: 'tile big ' + shapeFor(p.id), style: `background:${p.color}` }, icon(p.icon)), !p.compact && p.thumbs && p.thumbs.length ? thumbFan(p.thumbs, p.blur) : null),
-    h('div', {}, h('div', { class: 'pile-name' }, p.title),
-      h('div', { class: 'pile-sub' }, p.count != null ? `${plural(p.count, 'item')} · ${bytes(p.bytes)}` : (p.path || '').replace('/sdcard/', ''))));
+    p.compact ? h('span', { class: 'ph-ic sm' }, icon(p.icon)) : photoCover(p.thumbs, p.icon, p.blur),
+    h('div', { class: 'pile-text' }, p.compact ? null : (p.thumbs && p.thumbs.length ? h('span', { class: 'pile-ic' }, icon(p.icon)) : null), h('div', {}, h('div', { class: 'pile-name' }, p.title),
+      h('div', { class: 'pile-sub' }, p.count != null ? `${plural(p.count, 'item')} · ${bytes(p.bytes)}` : (p.path || '').replace('/sdcard/', 'Storage › ')))));
+  el.style.setProperty('--c', p.color);
   el.dataset.pile = p.id;
   el.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/porthop-pile', p.id); e.dataTransfer.effectAllowed = 'copy'; });
   return el;
-}
-
-function thumbFan(ids, blur) {
-  const fan = h('div', { class: 'fan' + (blur ? ' blur' : '') });
-  ids.slice(0, 3).forEach((id, i) => {
-    const card = h('span', { style: `--i:${i - 1}` });
-    fan.append(card);
-    api.call('thumb', id).then((p) => { if (p) card.append(h('img', { src: 'file:///' + p.replace(/\\/g, '/').replace(/^\//, '') })); });
-  });
-  return fan;
 }
 
 function destCard(d, piles) {
@@ -91,7 +93,7 @@ function destCard(d, piles) {
   const small = h('small', {}, sub);
   small.dataset.text = sub;
   const el = h('div', { class: 'dest', title: d.path },
-    h('span', { class: 'dest-ic' }, icon(d.kind === 'drive' ? 'drive' : d.kind === 'recent' ? 'folder' : 'photo')),
+    h('span', { class: 'dest-ic', style: `--c:${d.kind === 'drive' ? '#f0883e' : d.kind === 'recent' ? 'var(--md-primary)' : '#2ba8c4'}` }, icon(d.kind === 'drive' ? 'drive' : d.kind === 'recent' ? 'folder' : 'photo')),
     h('div', { class: 'dest-text' }, h('b', {}, d.name), small, h('div', { class: 'dest-bar' }, h('i'))),
     d.isFAT ? h('span', { class: 'tag-warn' }, 'FAT32: 4 GB limit') : h('span', { class: 'dest-arrow' }, icon('down')));
   el.dataset.dest = d.id;
@@ -104,7 +106,8 @@ function destCard(d, piles) {
     if (p) hop(p, d, el);
   });
   el.addEventListener('click', () => popover(el, [[null, `Copy to ${d.name}`], ...piles.map((p) => [p.title, p.icon, () => hop(p, d, el), p.count != null ? count(p.count) : null]),
-    '-', ['Show in folder', 'folder', () => api.call('reveal', d.path)]]));
+    '-', ['Show in folder', 'folder', () => api.call('reveal', d.path)],
+    ...(d.kind === 'drive' && !live.export ? [[`Eject ${d.name}`, 'eject', () => ejectDrive(d)]] : [])]));
   return el;
 }
 
@@ -113,10 +116,10 @@ function backupsCard() {
     h('button', { class: 'row-btn', onclick: () => go('nav_backup') }, tile('clock', '#ffb547'),
       h('div', { style: 'flex:1;min-width:0' }, h('b', {}, `Back up ${state.details.name}`), h('small', { class: 'dim', id: 'bk-detail' }, 'Looking for backups…')), icon('arrow')));
   api.call('backup:list').then((list) => {
-    const latest = list[0];
+    const latest = list.find((b) => b.mine);
     const el = card.querySelector('#bk-detail');
-    if (el) el.textContent = latest && latest.date ? `Last backup ${new Date(latest.date).toLocaleDateString()}${latest.encrypted ? ' · encrypted' : ''}` : 'No backup in the backup folder yet';
-    if (list.length) card.append(h('div', { class: 'faint', style: 'font-size:12px;margin:10px 0 6px' }, 'Look inside your latest backup'),
+    if (el) el.textContent = latest && latest.date ? `Last backup ${new Date(latest.date).toLocaleDateString()}${latest.encrypted ? ' · encrypted' : ''}` : 'Not backed up to this PC yet';
+    if (list.length) card.append(h('div', { class: 'faint', style: 'font-size:12px;margin:10px 0 6px' }, latest ? 'Look inside your latest backup' : `Look inside the backup of ${list[0].deviceName}`),
       h('div', { class: 'chips' }, DATA_KINDS.map(([k, t]) => h('button', { class: 'chip', onclick: () => go('bk:' + k) }, t))));
   });
   return card;
@@ -125,14 +128,19 @@ function backupsCard() {
 function channelView() {
   const body = h('div', { class: 'chan-body' });
   const el = h('div', { class: 'channel' },
-    h('div', { class: 'arc' }, h('span', { html: '<svg viewBox="0 0 200 110"><path d="M6 104 Q100 -50 194 104" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="1 9" stroke-linecap="round"/></svg>', style: 'display:contents' }),
-      h('i', { class: 'hopper' }), h('i', { class: 'hopper' }), h('i', { class: 'hopper' })), body);
+    h('div', { class: 'arc' }, h('span', { html: '<svg class="a-one" viewBox="0 0 200 110"><path d="M20 88 Q100 -60 180 88" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="1 9" stroke-linecap="round"/></svg>'
+        + '<svg class="a-two" viewBox="0 0 200 110"><path d="M20 88 Q48 -10 76 88 M124 88 Q152 -10 180 88" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="1 9" stroke-linecap="round"/></svg>', style: 'display:contents' }),
+      h('i', { class: 'hopper' }), h('i', { class: 'hopper' }), h('i', { class: 'hopper' }),
+      h('span', { class: 'arc-end a' }, icon('phone')), h('span', { class: 'arc-end b' }, icon('folder')), h('span', { class: 'arc-end b2' }, icon('drive')),
+      h('div', { class: 'station' }, h('i', {}, icon('laptop')), h('b', {}, hostWord().replace(/^this/, 'This')), h('small', {}, 'passes it on'))), body);
   let mode = null, refs = null;
   const render = () => {
     if (!el.isConnected && el.dataset.drawn) { liveViews.delete(render); return; }
     el.dataset.drawn = '1';
     const p = live.export;
+    const relay = !!relayDrive && (!p || onDrive(live.destPath, relayDrive));
     el.classList.toggle('active', !!p);
+    el.classList.toggle('relay', relay);
     if (p) {
       if (mode !== 'export') {
         mode = 'export';
@@ -140,15 +148,19 @@ function channelView() {
         body.replaceChildren(refs.title, refs.count, refs.wave.el, refs.detail,
           h('button', { class: 'btn', onclick: (e) => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'Stopping…'; api.call('export:stop'); } }, 'Stop'));
       }
-      refs.title.textContent = `Hopping to ${live.destName}`;
+      refs.title.textContent = relay ? `Hopping to ${onDrive(live.destPath, relayDrive) && !destCache.some((d) => d.path === live.destPath) ? relayDrive.name : live.destName} through ${hostWord()}` : `Hopping to ${live.destName}`;
       refs.count.textContent = `${count(Math.min(p.total, p.copied + p.skipped + p.failed + (p.inFlight || 0)))} of ${count(p.total)}`;
       refs.wave.set(frac(p));
       refs.detail.textContent = progressText(p);
     } else {
       mode = 'idle';
-      body.replaceChildren(h('span', { class: 'chan-ic' }, icon('arrow')), h('b', {}, 'Drag a group across'),
+      body.replaceChildren(h('b', { class: 'chan-lead' }, 'Drag a group across'),
         h('div', { class: 'dim' }, `or click a place on the right and pick what to copy. Nothing is removed from your ${kindWord()}.`),
+        relay ? h('div', { class: 'dim' }, `Copies to ${relayDrive.name} go through ${hostWord()} and straight onto the drive. Nothing is kept on ${hostWord()}.`) : null,
         state.lastHop ? h('div', { class: 'faint', style: 'margin-top:8px' }, `Last hop: ${state.lastHop}`) : null,
+        lastCopy ? h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;margin-top:6px' },
+          stoppedShort(lastCopy.s) ? h('button', { class: 'btn', disabled: deviceID() !== lastCopy.how.deviceId, onclick: () => lastCopy.how.again() }, icon('refresh'), 'Carry On') : null,
+          h('button', { class: 'link', onclick: () => showSummary(lastCopy.s, lastCopy.how) }, 'See What Was Copied')) : null,
         lastCopyNote ? h('div', { class: 'faint', style: 'margin-top:6px' }, lastCopyNote) : null, removeCopiedButton());
     }
   };
@@ -170,7 +182,11 @@ function hopsBlock() {
           h('small', {}, !p.onDevice ? `Not on this ${kindWord()}` : !p.reachable ? 'Folder not connected' : `${count(p.count)} items · ${p.auto ? 'runs when plugged in' : "copies only what's new"}`)),
         h('button', { class: 'tb-btn' + (p.auto ? ' on' : ''), title: p.auto ? 'Runs by itself when this device is plugged in. Click to stop that.' : 'Run by itself whenever this device is plugged in',
           onclick: async () => { if (!state.pro) { go('nav_pro'); return; } await api.call('presets:setAuto', { id: p.id, on: !p.auto }); draw(); } }, icon('bolt')),
-        h('button', { class: 'tb-btn', title: 'Remove this hop', onclick: async () => { await api.call('presets:delete', p.id); draw(); } }, icon('trash')),
+        h('button', { class: 'tb-btn', title: 'Rename, change the folder or remove this hop', 'aria-label': `More for ${p.name}`, onclick: (e) => popover(e.currentTarget, [
+          ['Rename…', 'note', async () => { const name = await promptBox('Rename This Hop', 'The name shown under Your hops.', 'Name', 'Rename', p.name); if (name) { await api.call('presets:rename', { id: p.id, name }); draw(); } }],
+          ['Change Folder…', 'swap', async () => { const to = await api.call('pick:folder', 'Choose where this hop copies to'); if (to) { await api.call('presets:move', { id: p.id, dest: to }); draw(); } }],
+          ['Show Folder', 'folder', () => api.call('reveal', p.dest)], '-',
+          ['Remove This Hop', 'trash', async () => { await api.call('presets:delete', p.id); draw(); }]]) }, icon('dots')),
         h('button', { class: 'btn primary', disabled: !ready || !!live.export, title: 'Hop now', onclick: () =>
           runExport({ title: p.title }, { album: p.albumID, filter: 'all', search: '', sort: 'date', ascending: false }, null, p.dest, { ...p.options, skipExisting: true, albumName: p.title }) }, icon('arrow')));
     })] : []));
@@ -199,6 +215,93 @@ function wavyBar(W) {
 }
 let lastCopyNote = '';
 
+// MARK: ejecting
+
+const ejectTrouble = (err) => troubleFor(err, /still running/.test(err) ? 'busy' : /no longer/.test(err) ? 'drive' : 'eject');
+/// Ejects a drive from a menu, and says how it went.
+async function ejectDrive(d) {
+  const err = await api.call('drive:eject', d.id);
+  if (err) { const t = ejectTrouble(err); askAgain('The drive is still in use', t.why, () => ejectDrive(d), t.cause); return; }
+  lastCopyNote = `Safe to unplug ${d.name}.`;
+  destCache = await api.call('destinations');
+  if (pageActs.shores) pageActs.shores.fill();
+  updateLive();
+}
+/// The button after a copy: ejects the drive the copies are on, then says it can be unplugged.
+function ejectButton(d, gone = () => {}) {
+  const el = h('span', { class: 'eject' });
+  const btn = h('button', { class: 'btn idle-only', disabled: !!live.export, onclick: async () => {
+    btn.disabled = true; btn.lastChild.textContent = 'Ejecting…';
+    const err = await api.call('drive:eject', d.id);
+    btn.disabled = false; btn.lastChild.textContent = `Eject ${d.name}`;
+    if (err) return el.replaceChildren(troubleCard(ejectTrouble(err), [h('button', { class: 'btn', onclick: () => { el.replaceChildren(btn); btn.click(); } }, icon('refresh'), 'Try Again')], () => el.replaceChildren(btn)));
+    el.replaceChildren(h('span', { style: 'display:inline-flex;gap:7px;align-items:center;color:var(--green)' }, icon('check'), `Safe to unplug ${d.name}`));
+    gone();
+    destCache = await api.call('destinations');
+    if (pageActs.shores) pageActs.shores.fill();
+  } }, icon('eject'), h('span', {}, `Eject ${d.name}`));
+  el.append(btn);
+  return el;
+}
+
+// MARK: relay
+
+let relayDrive = null;
+const hostWord = () => (state.isWindows ? 'this PC' : 'this Mac');
+const onDrive = (p, d) => !!(p && d && (p === d.id || p.startsWith(d.id.replace(/[\\/]$/, '') + (d.id.includes('\\') ? '\\' : '/'))));
+const joinPath = (root, name) => root.replace(/[\\/]$/, '') + (root.includes('\\') ? '\\' : '/') + name;
+
+/// The drive's side of Shores: where new copies go, the folders already on it, a backup, and Eject.
+function driveShore(d, piles, refill) {
+  const root = d.id;
+  const note = h('div', { class: 'drive-note' });
+  const eject = h('button', { class: 'btn idle-only', title: `Eject ${d.name} so it can be unplugged`, disabled: !!live.export, onclick: async () => {
+    eject.disabled = true; eject.lastChild.textContent = 'Ejecting…';
+    const err = await api.call('drive:eject', root);
+    if (!err) return refill();
+    eject.disabled = false; eject.lastChild.textContent = 'Eject';
+    note.replaceChildren(troubleCard(ejectTrouble(err), [h('button', { class: 'btn', onclick: () => { note.replaceChildren(); eject.click(); } }, icon('refresh'), 'Try Again')], () => note.replaceChildren()));
+  } }, icon('eject'), 'Eject');
+  const folderName = d.path.split(/[\\/]/).filter(Boolean).pop();
+  const tileEl = destCard({ ...d, kind: 'recent', name: folderName, detail: 'New copies go here', free: null }, piles);
+  const rows = h('div', { class: 'frows' });
+  const box = h('div', { class: 'card drive-shore' },
+    h('div', { class: 'drive-head' }, h('span', { class: 'dest-ic', style: '--c:#f0883e' }, icon('drive')),
+      h('div', { class: 'drive-text' }, h('b', {}, d.name), h('small', {}, [d.free ? `${bytes(d.free)} free` : null, d.detail].filter(Boolean).join(' · '))), eject),
+    note, tileEl, rows,
+    isAndroid() ? null : backupRow(d));
+  api.call('drive:folders', root).then((list) => {
+    if (!list.length) return;
+    const canSend = isAndroid() || state.apps.length > 0;
+    rows.replaceChildren(h('div', { class: 'label' }, `Already on ${d.name}`), ...list.map((f) => {
+      const send = h('button', { class: 'btn' + (canSend ? ' idle-only' : ''), disabled: !canSend || !!live.export, title: canSend ? (isAndroid() ? `Send this folder to the Download folder on your ${kindWord()}` : `Send this folder to an app on your ${kindWord()} that takes files`)
+        : `No app on this ${kindWord()} takes files over USB, so there is nowhere to send it.`, onclick: () => sendFolder(f.path, send) }, icon('back'), 'Send');
+      const row = h('div', { class: 'frow', draggable: canSend, title: f.path }, icon('folder'),
+        h('div', { class: 'frow-text' }, h('b', {}, f.name), h('small', {}, plural(f.items, 'item'))), send);
+      row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/porthop-folder', f.path); e.dataTransfer.effectAllowed = 'copy'; });
+      return row;
+    }), h('div', { class: 'faint', style: 'font-size:11px' }, `Drag a folder onto your ${kindWord()} on the left, or press Send.`));
+  });
+  return box;
+}
+
+function backupRow(d) {
+  const here = onDrive(state.backupFolder, d);
+  return h('button', { class: 'row-btn drive-backup', onclick: async () => {
+    if (!here) await api.call('backup:folder', joinPath(d.id, 'Phone Backups'));
+    go('nav_backup');
+  } }, tile('clock', '#ffb547'),
+    h('div', { style: 'flex:1;min-width:0' }, h('b', {}, `Back up to ${d.name}…`), h('small', { class: 'dim' }, here ? 'Backups already go here. Opens Backup.' : 'Opens Backup, where you start it.')), icon('arrow'));
+}
+
+/// A folder from the drive, sent to the device: Android's Download folder, or an app that takes files.
+function sendFolder(p, anchor) {
+  if (live.export) return;
+  if (isAndroid()) sendFiles([p], null);
+  else if (state.apps.length === 1) sendFiles([p], state.apps[0].id);
+  else if (state.apps.length) popover(anchor, [[null, 'Send it to which app?'], ...state.apps.map((a) => [a.name, 'app', () => sendFiles([p], a.id)])]);
+}
+
 function progressText(p) {
   const parts = [];
   if (p.bytesTotal > 0) parts.push(`${bytes(p.bytesDone)} of ${bytes(p.bytesTotal)}`);
@@ -213,10 +316,15 @@ function hop(p, d, destEl) {
   pendingFlight = pileEl && destEl ? [pileEl, destEl] : null;
   if (p.path) {
     launchFlight();
+    const deviceId = deviceID();
     lastCopyNote = `Copying ${p.title} to ${d.name}…`; updateLive();
     api.call('folders:copy', { paths: [p.path], folder: d.path }).then((r) => {
       lastCopyNote = !r ? 'Another copy is still running.' : r.cancelled ? `Stopped. ${r.saved} of ${r.total} copied.` : r.saved === r.total ? `Copied ${p.title} to ${d.name}.` : `${p.title} could not be copied completely.`;
       updateLive();
+      if (r && r.failed.length && !r.cancelled) {
+        openModal(h('div', { class: 'sheet' }, h('h2', {}, `${p.title} wasn’t copied completely`), h('div', { class: 'dim' }, 'What did arrive is safe. Copying again makes a new, complete folder next to it.'),
+          troubleCard(troubleFor('', r.cause || (isAndroid() ? 'adb' : 'unplugged')), [retryButton('Copy Again', deviceId, () => { closeModal(); hop(p, d, null); })]), h('div', { class: 'foot' }, h('button', { class: 'btn', onclick: closeModal }, 'Close'))));
+      }
     });
     return;
   }
@@ -250,17 +358,23 @@ function deviceView() {
   const d = state.details;
   const kv = (k, v) => h('div', { class: 'kv' }, h('span', {}, k), h('span', {}, v));
   const msg = h('div', { class: 'dim', style: 'margin-top:10px;min-height:20px' });
-  const act = async (action) => {
+  const act = async (action, sure = false) => {
     const restart = action === 'restart';
-    if (!await confirmBox(restart ? `Restart the ${kindWord()}?` : `Put the ${kindWord()} to sleep?`,
+    clearSetback('power');
+    if (!sure && !await confirmBox(restart ? `Restart the ${kindWord()}?` : `Put the ${kindWord()} to sleep?`,
       restart ? 'It will turn off and on again, and reappear here when it is back. Anything unsaved in open apps may be lost.' : 'The screen turns off. Nothing is closed or lost.', restart ? 'Restart' : 'Sleep')) return;
     msg.textContent = restart ? `Asking the ${kindWord()} to restart…` : `Putting the ${kindWord()} to sleep…`;
     const ok = await api.call('power', action);
-    msg.textContent = ok ? (restart ? `The ${kindWord()} is restarting. It will reappear here when it is back.` : `The ${kindWord()} is asleep.`) : `The ${kindWord()} did not accept the request. Unlock it and try again.`;
+    msg.textContent = ok ? (restart ? `The ${kindWord()} is restarting. It will reappear here when it is back.` : `The ${kindWord()} is asleep.`) : '';
+    if (!ok) stuck('power', `The ${kindWord()} did not ${restart ? 'restart' : 'go to sleep'}.`, { cause: isAndroid() ? 'adb' : 'locked', retry: () => pageActs.device.act(action, true) });
   };
+  pageActs.device = { act };
   const copyAll = h('button', { class: 'btn', onclick: () => { api.call('copy', d.info.map((r) => `${r[0]}: ${r[1]}`).join('\n')); copyAll.lastChild.textContent = 'Copied'; setTimeout(() => (copyAll.lastChild.textContent = 'Copy All'), 1500); } }, icon('file'), 'Copy All');
-  return viewBox(h('div', { class: 'scroll' }, h('div', { class: 'pad', style: 'max-width:940px' },
-    h('div', { class: 'banner' }, h('span', { class: 'banner-ic' }, icon('phone')), h('div', {}, h('h1', {}, d.name), h('div', { style: 'opacity:.9;font-size:16px' }, `${d.modelName} · ${d.osName} ${d.osVersion} · ${state.device.isNetwork ? 'Wi-Fi' : 'USB'}`))),
+  return viewBox(h('div', { class: 'scroll' }, h('div', { class: 'pad', style: 'max-width:980px' },
+    h('div', { class: 'card dev-hero' }, h('div', { class: 'dev-pic' + (d.battery != null && d.battery < 20 ? ' low' : ''), style: `--b:${d.battery == null ? 100 : d.battery}%` }, h('i')),
+      h('div', {}, h('h1', {}, d.name), h('div', { class: 'dim', style: 'font-size:15px;margin:2px 0 12px' }, `${d.modelName} · ${d.osName} ${d.osVersion}`),
+        h('div', { class: 'chips' }, h('span', { class: 'pill' }, icon(state.device.isNetwork ? 'wifi' : 'cable'), state.device.isNetwork ? 'Wi-Fi' : 'USB'), d.battery != null ? h('span', { class: 'pill' }, icon('bolt'), `${d.battery}%`) : null,
+          d.totalBytes > 0 ? h('span', { class: 'pill' }, icon('drive'), `${bytes(d.freeBytes)} free`) : null))),
     h('div', { class: 'cards' },
       h('div', { class: 'card' }, h('h3', {}, 'Battery'), h('div', { style: 'display:flex;gap:18px;align-items:center' },
         d.battery != null ? ring(d.battery / 100, d.battery + '%', '', d.battery < 20 ? 'var(--red)' : 'var(--green)') : null,
@@ -273,7 +387,7 @@ function deviceView() {
         h('button', { class: 'btn', disabled: !state.canPower, onclick: () => act('restart') }, icon('restart'), 'Restart'),
         h('button', { class: 'btn', disabled: !state.canPower, onclick: () => act('sleep') }, icon('moon'), 'Sleep'),
         !isAndroid() ? h('button', { class: 'btn', onclick: () => go('nav_backup') }, icon('clock'), 'Back Up…') : null,
-        h('button', { class: 'btn', onclick: () => api.call('refresh') }, icon('refresh'), 'Refresh Details')), msg),
-      toolsCard()),
-    state.warnings.length ? h('div', { class: 'note' }, state.warnings.join(' ')) : null)));
+        h('button', { class: 'btn', onclick: () => api.call('refresh') }, icon('refresh'), 'Refresh Details'), reportButton(),
+        h('button', { class: 'btn', title: 'See what to move before you sell or reset it', onclick: () => go('nav_wipe') }, icon('checklist'), 'Safe to Wipe?')), msg, setbackSlot('power'))),
+    state.warnings.length ? state.noPhotos ? libraryTrouble(state.warnings[0]) : h('div', { class: 'note' }, state.warnings.join(' ')) : null)));
 }

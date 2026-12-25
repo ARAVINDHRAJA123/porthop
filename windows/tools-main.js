@@ -5,7 +5,7 @@ const { app, dialog, shell, BrowserWindow, Notification } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { run } = require('./core/shell');
+const { run, Job } = require('./core/shell');
 const android = require('./core/android');
 const bk = require('./core/backup');
 const spyware = require('./core/spyware');
@@ -53,7 +53,17 @@ module.exports = function phoneTools(ctx) {
   }
 
   // MARK: spyware check
-  let lastSpy = null;
+  let lastSpy = null, spyJob = null;
+  /// Runs a check that Stop ends at once; the rest of it gives up at its next step.
+  const spyRun = async (work) => {
+    const job = spyJob = new Job();
+    let halt;
+    const halted = new Promise((ok) => (halt = ok));
+    job.cancel = () => { job.cancelled = true; halt({ stopped: true }); };
+    const run = work(job).catch((e) => { if (e.message === spyware.STOPPED) return { stopped: true }; throw e; });
+    run.catch(() => {});
+    try { return await Promise.race([run, halted]); } finally { if (spyJob === job) spyJob = null; }
+  };
   const newestBackup = () => {
     if (!S.device) return null;
     return bk.existing(backupFolder()).filter((b) => path.basename(b.path) === S.device.udid && b.date && !b.isSnapshot)
@@ -149,8 +159,7 @@ module.exports = function phoneTools(ctx) {
         if (set.isEmpty) return { message: 'Download the indicators first.' };
         if (!S.device || !S.details) return { message: 'Connect a phone first.' };
         if (isAndroid()) {
-          lastSpy = { report: await spyware.scanAndroid(S.device, tools(), set), device: S.details.name, source: 'checked live over USB' };
-          return lastSpy;
+          return spyRun(async (job) => { lastSpy = { report: await spyware.scanAndroid(S.device, tools(), set, job), device: S.details.name, source: 'checked live over USB' }; return lastSpy; });
         }
         const entry = newestBackup();
         if (!entry) return { message: `Make a backup of ${S.details.name} first: the check reads the backup, so nothing on the iPhone changes.` };
@@ -158,27 +167,34 @@ module.exports = function phoneTools(ctx) {
         if (o.needsPassword) return { needsPassword: true, message: 'This backup is encrypted. Enter its password to check it.' };
         if (o.wrongPassword) return { needsPassword: true, message: "That password didn't open the backup." };
         if (!o.reader) return { message: 'The backup could not be opened. Make a new one and try again.' };
-        try {
-          lastSpy = { report: await spyware.scanBackup(o.reader, set), device: S.details.name, source: `from the backup made ${new Date(entry.date).toLocaleString()}` };
-          return lastSpy;
-        } finally { o.reader.close(); }
+        return spyRun(async (job) => {
+          try {
+            lastSpy = { report: await spyware.scanBackup(o.reader, set, job), device: S.details.name, source: `from the backup made ${new Date(entry.date).toLocaleString()}` };
+            return lastSpy;
+          } finally { o.reader.close(); }
+        });
       },
+      'spy:stop': () => { if (spyJob) spyJob.cancel(); },
       'spy:save': async () => (lastSpy ? savePage(spyware.html(lastSpy.report, lastSpy.device, lastSpy.source), `Spyware check ${safe(lastSpy.device)}.pdf`) : null),
       'report:phone': async () => (S.details ? savePage(report.phoneReport(S.details, isAndroid()) + (ctx.tuneReport ? ctx.tuneReport() : ''), `${safe(S.details.name)} report.pdf`) : null),
 
       // Apps
       'apps:list': async () => (S.device ? apps.list(S.device, tools()) : null),
-      'apps:install': async () => {
+      'apps:install': async (again) => {
         if (!S.device || working()) return null;
-        const file = await pickFile(isAndroid() ? 'Android app' : 'iPhone app signed for this iPhone', [isAndroid() ? 'apk' : 'ipa']);
+        const file = again || await pickFile(isAndroid() ? 'Android app' : 'iPhone app signed for this iPhone', [isAndroid() ? 'apk' : 'ipa']);
         if (!file) return null;
-        const job = startJob('transfer');
+        startJob('transfer', 'change');
         try {
           const problem = await apps.install(file, S.device, tools(), (p) => send('apps:progress', p));
-          return { problem, name: path.basename(file, path.extname(file)), list: await apps.list(S.device, tools()) };
+          return { problem, file, name: path.basename(file, path.extname(file)), list: await apps.list(S.device, tools()) };
         } finally { endJob('transfer'); }
       },
-      'apps:remove': async (id) => (S.device && !working() ? { problem: await apps.uninstall(String(id), S.device, tools()) } : null),
+      'apps:remove': async (id) => {
+        if (!S.device || working()) return null;
+        startJob('transfer', 'change');
+        try { return { problem: await apps.uninstall(String(id), S.device, tools()) }; } finally { endJob('transfer'); }
+      },
 
       // Music and ringtones (iPhone)
       'music:list': async () => {
@@ -187,23 +203,23 @@ module.exports = function phoneTools(ctx) {
         songs = r.songs;
         return r;
       },
-      'music:copy': async ({ ids } = {}) => {
+      'music:copy': async ({ ids, folder: again } = {}) => {
         if (!S.device || isAndroid() || working()) return null;
-        const folder = await pickFolder('Choose where the songs go (Artist › Album folders)');
+        const folder = again || await pickFolder('Choose where the songs go (Artist › Album folders)');
         if (!folder) return null;
         const chosen = ids ? songs.filter((s) => ids.includes(s.id)) : songs;
-        const job = startJob('transfer');
+        const job = startJob('transfer', 'music');
         try {
           const o = await music.copy(chosen, folder, S.device, tools(), job, (n, total, title) => send('music:progress', `Copying ${n + 1} of ${total}: ${title}`));
           if (o.copied) shell.openPath(folder);
-          return o;
+          return { ...o, folder };
         } finally { endJob('transfer'); }
       },
       'music:send': async ({ ids } = {}) => {
         const phone = peer();
         if (!S.device || isAndroid() || !phone || working()) return null;
         const chosen = ids ? songs.filter((s) => ids.includes(s.id)) : songs;
-        const job = startJob('transfer');
+        const job = startJob('transfer', 'music');
         try { return { ...(await music.send(chosen, S.device, phone, tools(), job, (n, total, title) => send('music:progress', `Sending ${n + 1} of ${total}: ${title}`))), to: S.names[phone.udid] || 'the Android phone' }; }
         finally { endJob('transfer'); }
       },
@@ -296,14 +312,16 @@ module.exports = function phoneTools(ctx) {
       // After Android folders were copied: removes from the phone the files whose copy matches.
       'android:removeCopied': async () => {
         if (!isAndroid() || !(S.androidCopied || []).length || working()) return null;
-        const job = startJob('transfer');
+        startJob('transfer', 'remove');
         try {
-          const sure = await cleanup.androidConfirmed(S.androidCopied, S.device, tools());
-          const gone = await android.remove(sure.map((e) => e.path), S.device, tools());
-          S.androidCopied = [];
+          const pairs = S.androidCopied, sure = await cleanup.androidConfirmed(pairs, S.device, tools());
+          const gone = await android.remove(sure.map((e) => e.path), S.device, tools()), left = sure.length - gone.length;
+          const silent = !sure.length && !String(await android.shell('echo ok', S.device, tools(), 15) || '').includes('ok');
+          // Kept until everything that can go has gone, so it can be tried again.
+          if (!left && !silent) S.androidCopied = [];
           push();
-          return { removed: gone.length };
-        } finally { endJob('transfer'); }
+          return silent ? { error: "The phone didn't answer, so nothing was removed." } : { removed: gone.length, left };
+        } finally { endJob('transfer'); ctx.refresh(); }
       },
 
       // Wi-Fi backups: PortHop's daily check and the iPhone's own "Show this iPhone when on Wi-Fi" setting.
@@ -326,7 +344,7 @@ module.exports = function phoneTools(ctx) {
         return r;
       },
     },
-    peer,
+    peer, savePage,
     canInstallUpdate: () => !!(S.update && process.platform === 'win32' && updates.publicKey(path.dirname(process.execPath))
       && (fs.existsSync(path.join(path.dirname(process.execPath), 'unins000.exe')) ? updates.windowsAssets(S.update).setup : updates.windowsAssets(S.update).zip)),
   };

@@ -85,7 +85,7 @@ enum Spyware {
         /// Addresses and web links in a piece of text (a message, say) that point at an indicator domain or link.
         /// One pass over the words, so a very long message takes no longer than its length.
         func textHits(_ text: String) -> [(String, Indicator)] {
-            guard !text.isEmpty else { return [] }
+            guard !text.isEmpty, !Task.isCancelled else { return [] }
             var out: [(String, Indicator)] = []
             if table[.domain] != nil, text.contains(".") {
                 for word in text.split(whereSeparator: { $0.isWhitespace || "\"'<>()[]{}|\\^`,;".contains($0) }) where word.contains(".") {
@@ -427,7 +427,7 @@ enum Spyware {
 
     static func scan(android device: Device, tools: Tools, with set: Indicators) -> Report {
         var report = Report(indicatorCount: set.count)
-        func sh(_ c: String) -> String? { Android.shell(c, device: device, tools: tools, timeout: 60) }
+        func sh(_ c: String) -> String? { Task.isCancelled ? nil : Android.shell(c, device: device, tools: tools, timeout: 60) }
         func packages(_ text: String?) -> [String] {
             (text ?? "").split(whereSeparator: \.isNewline).compactMap { line in
                 let t = line.trimmingCharacters(in: .whitespaces)

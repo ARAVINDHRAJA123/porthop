@@ -29,6 +29,7 @@ def load_state():
     except Exception: return {"disabled": [], "removed": [], "settings": {}}
 def save_state(st): json.dump(st, open(STATE, "w"), sort_keys=True)
 BRAND = os.environ.get("FAKE_ANDROID_BRAND", "")
+WIPE = ["com.whatsapp", "com.phonepe.app", "com.google.android.apps.authenticator2"] if os.environ.get("FAKE_WIPE") else []   # for the Wipe Check
 if os.environ.get("FAKE_ANDROID_CMDLOG") and cmd == "shell":
     open(os.environ["FAKE_ANDROID_CMDLOG"], "a").write(a[1] + "\n")
 if cmd == "shell":
@@ -73,6 +74,10 @@ if cmd == "shell":
             path = shlex.split(seg)[-2][len("file://"):] if ">/dev/null" in seg else shlex.split(seg)[-1][len("file://"):]
             if log: open(log, "a").write("scan " + path + "\n")
         print("Broadcast completed: result=0")
+    elif line.startswith("[ -f ") and "&& rm -f -- " in line:
+        f = real(shlex.split(line)[2])
+        if os.path.isfile(f): os.remove(f)
+        else: sys.exit(1)
     elif line.startswith("rm -f -- "):
         for seg in line.split("; "):
             path = shlex.split(seg)[3]
@@ -82,7 +87,7 @@ if cmd == "shell":
     elif line == "pm list packages":
         st = load_state()
         extra = [x for x in XIAOMI if x not in st["removed"]] if BRAND else []
-        print("\n".join("package:" + x for x in ["com.android.chrome", "com.google.android.gms", "com.fake.stalker2", "com.example.app"] + extra))
+        print("\n".join("package:" + x for x in ["com.android.chrome", "com.google.android.gms", "com.fake.stalker2", "com.example.app"] + WIPE + (["com.samsung.android.app.notes"] if WIPE else []) + extra))
     elif line == "pm list packages -d":
         print("\n".join("package:" + x for x in load_state()["disabled"]))
     elif line.startswith("pm disable-user --user 0 "):
@@ -123,7 +128,9 @@ if cmd == "shell":
     elif line.startswith("am start "): print("Starting: Intent { act=android.settings.SETTINGS }")
     elif line.startswith("for "): pass
     elif line == "pm list packages -3":
-        print("package:com.fake.stalker2\npackage:com.example.app")
+        print("\n".join("package:" + x for x in ["com.fake.stalker2", "com.example.app"] + WIPE))
+    elif line == "dumpsys account" and WIPE:
+        print("User UserInfo{0:Owner:c13}:\n  Accounts: 3\n    Account {name=someone@example.com, type=com.google}\n    Account {name=other@example.com, type=com.google}\n    Account {name=someone@example.com, type=com.whatsapp}\n\n  Accounts History\n    1,action_account_add,2026-01-01 00:00:00,10001,accounts,0\n\n  Active Sessions: 0\n\n  RegisteredServicesCache: 1 services\n    ServiceInfo: AuthenticatorDescription {type=com.google}")
     elif line in ("ps -A -o NAME", "ps -A"):
         st = load_state()
         extra = [x for x in XIAOMI if x not in st["disabled"] and x not in st["removed"]] if BRAND else []

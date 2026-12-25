@@ -3,6 +3,7 @@ case "$*" in
  *WillEncrypt*) if [ -f "$FAKE_PHONE/.encrypted" ]; then echo true; else echo false; fi;;
  *103-000B*DeviceName*) echo "Test iPad Pro";;
  *DeviceName*) echo "Test iPhone";;
+ *com.apple.fmip*) [ -n "$FAKE_FINDMY" ] && echo "$FAKE_FINDMY" || exit 1;;
  *disk_usage*) echo "TotalDiskCapacity: 256000000000"; echo "AmountDataAvailable: 91000000000";;
  *battery*) echo "BatteryCurrentCapacity: 82";;
  *103-000B*) echo "DeviceName: Test iPad Pro"; echo "ProductType: iPad13,8"; echo "DeviceClass: iPad"; echo "ProductVersion: 27.2"; echo "BuildVersion: 25C56"; echo "SerialNumber: TESTSERIAL02";;

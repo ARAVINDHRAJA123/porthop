@@ -21,6 +21,7 @@ function parseAsk(raw) {
   }
   const says = (...w) => w.some((x) => body.includes(x));
   const routes = [['nav_vault', ['vault', 'time machine']], ['nav_tuneup', ['tune up', 'tune-up', 'tuneup', 'debloat', 'bloatware', 'speed up', 'slow phone']],
+    ['nav_wipe', ['wipe', 'factory reset', 'sell my', 'selling', 'trade in', 'trade-in', 'erase my']],
     ['nav_check', ['spyware', 'pegasus', 'stalkerware', 'malware', 'hacked', 'being tracked']],
     ['nav_screen', ['mirror', 'screen recording', 'record the screen', 'record my screen', 'phone screen', 'iphone screen', 'see the screen', 'show the screen']],
     ['nav_music', ['music', 'song', 'ringtone']], ['nav_apps', ['install', 'remove app', 'delete app', 'installed apps', 'my apps']],
@@ -66,7 +67,7 @@ function parseAsk(raw) {
   }
   if (photoRequest && !i.album && !isAndroid()) i.album = 'smart_all';
   if (i.route) i.parts.push(i.route.startsWith('bk:') ? DATA_KINDS.find((k) => 'bk:' + k[0] === i.route)[1] : { nav_backup: 'Backups', nav_device: 'Device details', nav_files: isAndroid() ? 'Phone storage' : 'Media files',
-    nav_check: 'Spyware check', nav_screen: 'Screen', nav_music: 'Music & ringtones', nav_apps: 'Apps', nav_vault: 'Vault', nav_tuneup: 'Tune-up' }[i.route]);
+    nav_check: 'Spyware check', nav_screen: 'Screen', nav_music: 'Music & ringtones', nav_apps: 'Apps', nav_vault: 'Vault', nav_wipe: 'Safe to Wipe', nav_tuneup: 'Tune-up' }[i.route]);
   if (i.album) i.parts.push([...state.smart, ...state.user, ...(state.people || [])].find((a) => a.id === i.album)?.title || 'Library');
   if (i.filter) i.parts.push(FILTERS.find((f) => f[0] === i.filter)[1]);
   if (i.from != null) i.parts.push(rangeText(i.from, i.to));

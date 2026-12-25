@@ -38,10 +38,11 @@ extension DeviceManager {
         dataGeneration += 1
         dataSearch = ""
         dataMessage = ""
+        clearSetback(.data)
         dataGroupID = nil
         dataToken += 1
         let token = dataToken
-        let folder = backupFolder
+        let folder = backupFolder, udid = device?.udid
         let password = dataPassword
         Task.detached(priority: .userInitiated) {
             let list = Backup.existing(in: folder)
@@ -49,7 +50,7 @@ extension DeviceManager {
             var reader: BackupReader?
             var source = ""
             var needs = false, wrong = false
-            if let entry = list.first {
+            if let entry = Backup.latest(list, of: udid) ?? list.first {
                 source = "From the \(entry.encrypted ? "encrypted " : "")backup of \(entry.deviceName)"
                     + (entry.date.map { " made \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "")
                 if let kept, kept.folder == entry.path { reader = kept }
@@ -93,6 +94,13 @@ extension DeviceManager {
         dataGeneration += 1
     }
 
+    /// Something from the backup couldn't be saved: the steps, and the same thing again in the same folder.
+    func notSaved(_ why: String, in folder: URL, again: @escaping @MainActor (URL) -> Void) {
+        dataMessage = ""
+        let full = (VolumeInfo.freeSpace(at: folder) ?? .max) < 5_000_000
+        stuck(.data, why, cause: full ? .space : .saving, needsDevice: false) { self.clearSetback(.data); again(folder) }
+    }
+
     nonisolated static func safeName(_ s: String) -> String {
         let cleaned = s.map { "/:\\\n\r".contains($0) ? "-" : $0 }
         let name = String(cleaned).trimmingCharacters(in: .whitespaces)
@@ -110,7 +118,7 @@ extension DeviceManager {
                 if let page {
                     self.dataMessage = attached > 0 ? "Saved, with its attachments that are in the backup." : "Saved."
                     NSWorkspace.shared.activateFileViewerSelecting([page])
-                } else { self.dataMessage = "The page could not be written to that folder." }
+                } else { self.notSaved("The page could not be written to “\(folder.lastPathComponent)”.", in: folder) { self.saveWebPage(to: $0) } }
             }
         }
     }
@@ -124,12 +132,12 @@ extension DeviceManager {
             try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
             let page = reader.webPage(group, title: kind.title, into: temp)
             await MainActor.run {
-                guard let page else { self.dataMessage = "The PDF could not be made."; return }
+                guard let page else { self.notSaved("The PDF could not be made.", in: folder) { self.saveChatPDF(to: $0) }; return }
                 let out = Exporter.uniqueURL(for: folder.appendingPathComponent(DeviceManager.safeName("\(group.title) (\(kind.title))") + ".pdf"))
                 PagePrinter.pdf(from: page.appendingPathComponent("index.html"), to: out) { ok in
                     try? FileManager.default.removeItem(at: temp)
-                    self.dataMessage = ok ? "Saved as a PDF." : "The PDF could not be made."
-                    if ok { NSWorkspace.shared.activateFileViewerSelecting([out]) }
+                    self.dataMessage = ok ? "Saved as a PDF." : ""
+                    if ok { NSWorkspace.shared.activateFileViewerSelecting([out]) } else { self.notSaved("The PDF could not be made.", in: folder) { self.saveChatPDF(to: $0) } }
                 }
             }
         }
@@ -153,6 +161,7 @@ extension DeviceManager {
             try? html.write(to: index, atomically: true, encoding: .utf8)
             let saved = links.count
             await MainActor.run {
+                guard saved > 0 || data.groups.isEmpty else { self.notSaved("The chats could not be written to “\(folder.lastPathComponent)”.", in: folder) { self.saveEveryChat(to: $0) }; return }
                 self.dataMessage = "Saved \(saved) chats."
                 NSWorkspace.shared.activateFileViewerSelecting([index])
             }
@@ -167,7 +176,8 @@ extension DeviceManager {
             let out = Exporter.uniqueURL(for: folder.appendingPathComponent(kind == .contacts ? "Contacts.vcf" : "Calendar.ics"))
             let ok = text.map { (try? $0.write(to: out, atomically: true, encoding: .utf8)) != nil } ?? false
             await MainActor.run {
-                self.dataMessage = ok ? "Saved \(out.lastPathComponent)." : "Nothing to save."
+                self.dataMessage = ok ? "Saved \(out.lastPathComponent)." : (text == nil ? "Nothing to save." : "")
+                if !ok && text != nil { self.notSaved("\(out.lastPathComponent) could not be saved.", in: folder) { self.saveStandardFile(to: $0) } }
                 if ok { NSWorkspace.shared.activateFileViewerSelecting([out]) }
             }
         }
@@ -188,6 +198,7 @@ extension DeviceManager {
             let result = written
             await MainActor.run {
                 self.dataMessage = "Copied \(result.count) of \(total) \(kind == .voiceMemos ? "recordings" : "files")."
+                if result.isEmpty && total > 0 { self.notSaved("Nothing could be copied to “\(folder.lastPathComponent)”.", in: folder) { self.extractAll(to: $0) } }
                 if let first = result.first { NSWorkspace.shared.activateFileViewerSelecting([first]) }
             }
         }
@@ -217,7 +228,8 @@ extension DeviceManager {
             let done = written, shown = groups.count > 1 ? [target] : written
             await MainActor.run {
                 self.dataMessage = done.count == groups.count ? "Saved \(done.count) spreadsheet file\(done.count == 1 ? "" : "s")."
-                                                              : "Saved \(done.count) of \(groups.count). The rest could not be written."
+                                                              : ""
+                if done.count < groups.count { self.notSaved("Saved \(done.count) of \(groups.count). The rest could not be written.", in: folder) { self.saveSpreadsheets(all: all, to: $0) } }
                 if !done.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(shown) }
             }
         }
@@ -231,7 +243,8 @@ extension DeviceManager {
             let written = reader.extract(group, rows: rows, to: folder)
             await MainActor.run {
                 self.dataMessage = written.count == rows.count ? "Copied \(written.count) file\(written.count == 1 ? "" : "s") to “\(folder.lastPathComponent)”."
-                                                               : "Copied \(written.count) of \(rows.count). The rest could not be copied."
+                                                               : ""
+                if written.count < rows.count { self.notSaved("Copied \(written.count) of \(rows.count). The rest are not in this backup or could not be saved.", in: folder) { self.extractDataSelection(to: $0) } }
                 if !written.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(written) }
             }
         }
@@ -305,8 +318,11 @@ struct BackupDataView: View {
                 Spacer()
                 Image(systemName: "tray").font(.system(size: 44)).foregroundStyle(.tertiary)
                 Text(note).font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 480).padding(.top, 10)
-                Button { m.selection = "nav_backup" } label: { Label("Open Backups", systemImage: "clock.arrow.circlepath") }
-                    .buttonStyle(SoftButtonStyle()).padding(.top, 14)
+                HStack(spacing: 10) {
+                    Button { m.selection = "nav_backup" } label: { Label("Open Backups", systemImage: "clock.arrow.circlepath") }.buttonStyle(PrimaryButtonStyle())
+                    Button { m.openData(kind) } label: { Label("Try Again", systemImage: "arrow.clockwise") }.buttonStyle(SoftButtonStyle())
+                }
+                .padding(.top, 14)
                 Spacer()
             } else {
                 HStack(spacing: 0) {
@@ -371,6 +387,13 @@ struct BackupDataView: View {
     }
 
     private var bar: some View {
+        VStack(spacing: 0) {
+            SetbackCard(m: m, area: .data).padding(.horizontal, 14).padding(.top, 10)
+            buttons
+        }
+    }
+
+    private var buttons: some View {
         HStack(spacing: 10) {
             Text(m.dataMessage.isEmpty ? (kind.hasFiles ? (m.dataSelection.isEmpty ? "Select files to copy them out of the backup." : "\(m.dataSelection.count) selected")
                                                          : "Save as a spreadsheet file that opens in Numbers or Excel.")
