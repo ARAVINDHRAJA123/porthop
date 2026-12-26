@@ -7,7 +7,7 @@ import Foundation
 let exe = Bundle.main.executableURL?.resolvingSymlinksInPath() ?? URL(fileURLWithPath: CommandLine.arguments[0])
 let appInfo = (try? Data(contentsOf: exe.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Info.plist")))
     .flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) } as? [String: Any]
-let version = appInfo?["CFBundleShortVersionString"] as? String ?? "2.3"
+let version = appInfo?["CFBundleShortVersionString"] as? String ?? "2.4"
 var args = Array(CommandLine.arguments.dropFirst())
 func flag(_ name: String) -> Bool { if let i = args.firstIndex(of: name) { args.remove(at: i); return true }; return false }
 func option(_ name: String) -> String? {
